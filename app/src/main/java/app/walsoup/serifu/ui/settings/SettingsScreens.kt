@@ -343,9 +343,11 @@ fun LanguagesScreen(
         Hairline()
 
         SectionTitle(stringResource(R.string.language_section_downloads))
+        val mlKitTotalMb = remember(allManageablePacks) { allManageablePacks.sumOf { it.sizeMb } }
+        GroupHeader(stringResource(R.string.packs_mlkit_header, mlKitTotalMb))
         Text(
-            text = stringResource(R.string.packs_overview_note),
-            style = Serifu.type.bodySecondary,
+            text = stringResource(R.string.packs_mlkit_desc),
+            style = Serifu.type.caption,
             color = c.textSecondary,
         )
         Spacer(Modifier.height(10.dp))
@@ -439,18 +441,11 @@ fun LanguagesScreen(
             )
         }
 
-        SectionTitle(stringResource(R.string.language_section_network))
-        Hairline()
-        SwitchLine(
-            label = stringResource(R.string.wifi_only),
-            checked = settings.wifiOnlyDownloads,
-            onCheckedChange = { checked -> viewModel.update { it.copy(wifiOnlyDownloads = checked) } },
-            subtitle = stringResource(R.string.wifi_subtitle),
-        )
-        Spacer(Modifier.height(10.dp))
+        val bergamotTotalMb = remember(bergamotInstalled) { bergamotInstalled.sumOf { it.sizeMb } }
+        GroupHeader(stringResource(R.string.packs_bergamot_header, bergamotTotalMb))
         Text(
-            text = stringResource(R.string.bergamot_models_body),
-            style = Serifu.type.bodySecondary,
+            text = stringResource(R.string.packs_bergamot_desc),
+            style = Serifu.type.caption,
             color = c.textSecondary,
         )
         Spacer(Modifier.height(10.dp))
@@ -471,17 +466,23 @@ fun LanguagesScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(
-                                R.string.bergamot_model_row,
-                                model.from,
-                                model.to,
-                                model.architecture,
-                                model.sizeMb,
-                            ),
-                            style = Serifu.type.body,
-                            color = c.text,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.bergamot_model_row,
+                                    model.from,
+                                    model.to,
+                                    model.architecture,
+                                    model.sizeMb,
+                                ),
+                                style = Serifu.type.body,
+                                color = c.text,
+                            )
+                            StatusBadge(text = stringResource(R.string.engine_tag_bergamot))
+                        }
                         Text(
                             text = stringResource(R.string.pack_on_phone),
                             style = Serifu.type.caption,
@@ -508,6 +509,15 @@ fun LanguagesScreen(
                 onOpenEngine()
             },
             style = ActionStyle.Ghost,
+        )
+
+        SectionTitle(stringResource(R.string.language_section_network))
+        Hairline()
+        SwitchLine(
+            label = stringResource(R.string.wifi_only),
+            checked = settings.wifiOnlyDownloads,
+            onCheckedChange = { checked -> viewModel.update { it.copy(wifiOnlyDownloads = checked) } },
+            subtitle = stringResource(R.string.wifi_subtitle),
         )
         Spacer(Modifier.height(24.dp))
     }
@@ -552,13 +562,15 @@ private fun LanguagePackRow(
                         style = Serifu.type.body,
                         color = c.text,
                     )
+                    StatusBadge(text = stringResource(R.string.engine_tag_mlkit))
                     if (isNeeded && !isDownloaded && !isInProgress) {
                         StatusBadge(text = stringResource(R.string.packs_needed_badge), highlighted = true)
                     }
                 }
+                val mlKitTag = stringResource(R.string.engine_tag_mlkit)
                 val (statusText, statusColor) = when {
-                    isInProgress -> stringResource(R.string.pack_downloading) to c.primaryText
-                    error != null -> error.label() to c.primaryText
+                    isInProgress -> stringResource(R.string.pack_downloading_engine, mlKitTag) to c.primaryText
+                    error != null -> stringResource(R.string.pack_error_engine, mlKitTag, error.label()) to c.primaryText
                     isDownloaded -> stringResource(R.string.pack_ready, pack.sizeMb) to c.textSecondary
                     isNeeded -> stringResource(R.string.pack_needed, sourceName, targetName) to c.primaryText
                     else -> stringResource(R.string.pack_not_downloaded, pack.sizeMb) to c.textSecondary
@@ -1110,17 +1122,23 @@ fun EngineScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(
-                                    R.string.bergamot_model_row,
-                                    model.from,
-                                    model.to,
-                                    model.architecture,
-                                    model.sizeMb,
-                                ),
-                                style = Serifu.type.body,
-                                color = c.text,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.bergamot_model_row,
+                                        model.from,
+                                        model.to,
+                                        model.architecture,
+                                        model.sizeMb,
+                                    ),
+                                    style = Serifu.type.body,
+                                    color = c.text,
+                                )
+                                StatusBadge(text = stringResource(R.string.engine_tag_bergamot))
+                            }
                             Text(
                                 text = stringResource(R.string.pack_on_phone),
                                 style = Serifu.type.caption,
