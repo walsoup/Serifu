@@ -107,8 +107,9 @@ object Reducer {
     ): Transition {
         // Terminal failures obey the same generation/phase guards as the retry
         // branch: a stale failure from a cancelled capture must not yank the new
-        // generation into Error. A real permission loss re-reports on the next attempt.
-        val awaiting = state.phase is Phase.Capturing || state.phase is Phase.Processing
+        // generation into Error. Phase.Showing is included because a scroll-shift
+        // preview transitions the same generation to Showing while OCR is still in flight.
+        val awaiting = state.phase is Phase.Capturing || state.phase is Phase.Processing || state.phase is Phase.Showing
         if (!awaiting || event.generation != state.generation) return stay(state)
         if (event.failure == CaptureFailure.NO_ACCESS) {
             return failed(state, ErrorKind.PERMISSION_LOST, Effect.NotifyPermissionLost)

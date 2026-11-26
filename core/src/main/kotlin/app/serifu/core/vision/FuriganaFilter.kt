@@ -12,6 +12,7 @@ import app.serifu.core.geometry.RectMath
  */
 object FuriganaFilter {
     private val kanaOnly = Regex("^[\u3040-\u30FF\u30FC]+$")
+    private val hasKanji = Regex("\\p{IsHan}")
 
     data class Result(
         val kept: List<FilteredLine>,
@@ -42,6 +43,10 @@ object FuriganaFilter {
 
     private fun isFuriganaOf(f: FilteredLine, m: FilteredLine): Boolean {
         if (f.line.box.width <= 0 || f.line.box.height <= 0) return false
+        // Rotated lines (SFX) and kana-only shouts never carry dialogue-sized furigana;
+        // requiring kanji on the host line prevents large kana exclamations from eating
+        // adjacent normal-sized kana dialogue.
+        if (m.rotated || !hasKanji.containsMatchIn(m.line.text)) return false
         if (f.charSize >= Tuning.FURIGANA_SIZE_RATIO * m.charSize) return false
         val verticalMain = m.orientation == Orientation.VERTICAL ||
             (m.orientation == Orientation.UNKNOWN && f.orientation == Orientation.VERTICAL)

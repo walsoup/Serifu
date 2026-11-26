@@ -29,14 +29,28 @@ object ScrollEstimator {
         val topMaskT = maskRows(topInsetPx, frameHeightPx, tinyH, Tuning.STATUS_BAR_MASK_FRACTION)
         val bottomMaskT = maskRows(bottomInsetPx, frameHeightPx, tinyH, Tuning.NAV_BAR_MASK_FRACTION)
         val maxDy = (tinyH * Tuning.SCROLL_COARSE_FRACTION).toInt().coerceAtLeast(1)
+        val coarseCosts = FloatArray(2 * maxDy + 1)
         var bestDy = 0
         var bestCost = Float.MAX_VALUE
         for (dy in -maxDy..maxDy) {
             val cost = rowMad(prevTiny, curTiny, dy, topMaskT, bottomMaskT)
+            coarseCosts[dy + maxDy] = cost
             if (cost < bestCost) {
                 bestCost = cost
                 bestDy = dy
             }
+        }
+        // Reject flat or vertically repetitive regions where distant offsets match nearly as well.
+        var farBestCost = Float.MAX_VALUE
+        for (dy in -maxDy..maxDy) {
+            if (abs(dy - bestDy) < Tuning.SCROLL_DISTINCT_MIN_SEP_ROWS) continue
+            val cost = coarseCosts[dy + maxDy]
+            if (cost < farBestCost) farBestCost = cost
+        }
+        if (farBestCost < Float.MAX_VALUE &&
+            farBestCost < bestCost * Tuning.SCROLL_DISTINCT_RATIO + Tuning.SCROLL_DISTINCT_DELTA
+        ) {
+            return null
         }
         // Fine pass on quarter scale around 4x the coarse offset.
         val quarterH = prevQuarter.height
@@ -55,6 +69,7 @@ object ScrollEstimator {
         val overlap = overlapFraction(quarterH, fineDy, topMaskQ, bottomMaskQ)
         if (overlap < Tuning.SCROLL_MIN_OVERLAP_FRACTION) return null
         if (fineCost >= Tuning.SCROLL_ACCEPT_MAD) return null
+        if (overlapTextureMad(prevQuarter, fineDy, topMaskQ, bottomMaskQ) < Tuning.SCROLL_MIN_TEXTURE_MAD) return null
         if (!horizontalZero(prevQuarter, curQuarter, fineDy, topMaskQ, bottomMaskQ)) return null
         return ScrollEstimate(dyPx = fineDy * Tuning.LUMA_PYRAMID_QUARTER, residual = fineCost)
     }
@@ -104,6 +119,39 @@ object ScrollEstimator {
         return overlap.toFloat() / total
     }
 
+    private fun overlapTextureMad(
+        prev: LumaImage,
+        dy: Int,
+        topMask: Int,
+        bottomMask: Int,
+    ): Float {
+        var sum = 0L
+        var count = 0
+        for (yPrev in 0 until prev.height) {
+            val yCur = yPrev - dy
+            if (yCur !in 0 until prev.height) continue
+            if (!unmasked(prev.height, yPrev, topMask, bottomMask)) continue
+            if (!unmasked(prev.height, yCur, topMask, bottomMask)) continue
+            for (x in 0 until prev.width) {
+                sum += prev[x, yPrev]
+                count++
+            }
+        }
+        if (count == 0) return 0f
+        val mean = sum.toFloat() / count
+        var devSum = 0f
+        for (yPrev in 0 until prev.height) {
+            val yCur = yPrev - dy
+            if (yCur !in 0 until prev.height) continue
+            if (!unmasked(prev.height, yPrev, topMask, bottomMask)) continue
+            if (!unmasked(prev.height, yCur, topMask, bottomMask)) continue
+            for (x in 0 until prev.width) {
+                devSum += abs(prev[x, yPrev] - mean)
+            }
+        }
+        return devSum / count
+    }
+
     private fun horizontalZero(
         prev: LumaImage,
         cur: LumaImage,
@@ -111,16 +159,12 @@ object ScrollEstimator {
         topMask: Int,
         bottomMask: Int,
     ): Boolean {
-        var bestDx = 0
-        var bestCost = Float.MAX_VALUE
+        val zeroCost = colShiftMad(prev, cur, dy, dx = 0, topMask, bottomMask)
         for (dx in -Tuning.SCROLL_DX_SEARCH_COLS..Tuning.SCROLL_DX_SEARCH_COLS) {
-            val cost = colShiftMad(prev, cur, dy, dx, topMask, bottomMask)
-            if (cost < bestCost) {
-                bestCost = cost
-                bestDx = dx
-            }
+            if (dx == 0) continue
+            if (colShiftMad(prev, cur, dy, dx, topMask, bottomMask) < zeroCost) return false
         }
-        return bestDx == 0
+        return true
     }
 
     private fun colShiftMad(
