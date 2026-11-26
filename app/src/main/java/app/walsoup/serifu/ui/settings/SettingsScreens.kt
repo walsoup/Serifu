@@ -36,11 +36,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -120,6 +125,9 @@ import app.walsoup.serifu.ui.design.SwitchLine
 import app.walsoup.serifu.ui.design.TopBar
 import app.walsoup.serifu.ui.versionName
 
+private enum class PackEngineTab { ML_KIT, BERGAMOT }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LanguagesScreen(
     viewModel: HomeViewModel,
@@ -135,10 +143,19 @@ fun LanguagesScreen(
     val inProgressCodes by LanguageModelManager.inProgressCodes.collectAsStateWithLifecycle()
     val mlKitErrors by LanguageModelManager.errors.collectAsStateWithLifecycle()
     val bergamotInstalled by app.bergamotModels.installed.collectAsStateWithLifecycle()
+    val bergamotReadyKeys by app.bergamotModels.readyKeys.collectAsStateWithLifecycle()
+    val bergamotInProgress by app.bergamotModels.inProgressKeys.collectAsStateWithLifecycle()
+    val bergamotProgress by app.bergamotModels.downloadProgress.collectAsStateWithLifecycle()
+    val bergamotErrors by app.bergamotModels.downloadErrors.collectAsStateWithLifecycle()
+
     var pendingDelete by remember { mutableStateOf<LanguagePack?>(null) }
     var pendingBergamotDelete by remember { mutableStateOf<BergamotInstalledModel?>(null) }
     var pickingTarget by rememberSaveable { mutableStateOf(false) }
-    var targetQuery by rememberSaveable { mutableStateOf("") }
+    var selectedTab by rememberSaveable {
+        mutableStateOf(
+            if (settings.activeEngine.usingBergamot) PackEngineTab.BERGAMOT else PackEngineTab.ML_KIT,
+        )
+    }
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
@@ -146,26 +163,41 @@ fun LanguagesScreen(
         app.bergamotModels.refreshInstalled()
     }
 
+    val sourceName = settings.sourceLanguage.englishName
+    val targetLabel = targetName(settings.targetLanguage)
     val needed = remember(settings.sourceLanguage, settings.targetLanguage) {
         setOf(settings.sourceLanguage.tag, settings.targetLanguage)
     }
-    val extraTargetPack = remember(settings.targetLanguage) {
-        if (LanguageModelManager.ALL_PACKS.any { it.code == settings.targetLanguage }) {
-            null
+    val allPacks = remember(settings.targetLanguage, needed) {
+        val base = if (LanguageModelManager.ALL_PACKS.any { it.code == settings.targetLanguage }) {
+            LanguageModelManager.ALL_PACKS
         } else {
             val lang = TargetLanguage.fromTag(settings.targetLanguage)
-            LanguagePack(code = lang.tag, name = lang.englishName, nativeName = lang.englishName, isSource = false)
+            LanguageModelManager.ALL_PACKS + LanguagePack(
+                code = lang.tag,
+                name = lang.englishName,
+                nativeName = lang.englishName,
+                isSource = false,
+            )
         }
+        base.sortedByDescending { it.code in needed }
     }
-    val allManageablePacks = remember(extraTargetPack) {
-        if (extraTargetPack != null) {
-            LanguageModelManager.ALL_PACKS + extraTargetPack
-        } else {
-            LanguageModelManager.ALL_PACKS
-        }
+    val missingNeeded = allPacks.filter { it.code in needed && it.code !in downloadedCodes && it.code !in inProgressCodes }
+    val installedMlKitCount = allPacks.count { it.code in downloadedCodes }
+    val installedMlKitMb = allPacks.filter { it.code in downloadedCodes }.sumOf { it.sizeMb }
+
+    val resolvedRoute = rememberBergamotRoute(
+        bergamotModels = app.bergamotModels,
+        sourceTag = settings.sourceLanguage.tag,
+        targetTag = settings.targetLanguage,
+        variant = settings.bergamotVariant,
+    )
+
+    val activeEngineLabel = when (settings.activeEngine.kind) {
+        ActiveEngine.Kind.ML_KIT -> stringResource(R.string.engine_tag_mlkit)
+        ActiveEngine.Kind.BERGAMOT -> stringResource(R.string.engine_tag_bergamot)
+        ActiveEngine.Kind.API_ONLY, ActiveEngine.Kind.API_PROGRESSIVE -> stringResource(R.string.engine_api)
     }
-    val missing = allManageablePacks.filter { it.code !in downloadedCodes && it.code !in inProgressCodes }
-    val missingNeeded = missing.filter { it.code in needed }
 
     pendingDelete?.let { pack ->
         SerifuConfirmDialog(
@@ -192,6 +224,17 @@ fun LanguagesScreen(
         )
     }
 
+    if (pickingTarget) {
+        TargetLanguageSheet(
+            selectedTag = settings.targetLanguage,
+            onSelect = { tag ->
+                viewModel.update { it.copy(targetLanguage = tag) }
+                pickingTarget = false
+            },
+            onDismiss = { pickingTarget = false },
+        )
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -201,22 +244,10 @@ fun LanguagesScreen(
             .padding(horizontal = Serifu.margin),
     ) {
         TopBar(onBack = onBack, title = stringResource(R.string.languages_title))
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = stringResource(R.string.languages_body),
-            style = Serifu.type.bodySecondary,
-            color = c.textSecondary,
-        )
+        Spacer(Modifier.height(12.dp))
 
-        Spacer(Modifier.height(14.dp))
-        ActiveModelStatusCard(
-            settings = settings,
-            onOpenEngine = onOpenEngine,
-            onOpenLanguages = {},
-            showReadyState = true,
-        )
-
-        SectionTitle(stringResource(R.string.language_section_source))
+        GroupLabel(stringResource(R.string.lang_from_label))
+        Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -224,245 +255,111 @@ fun LanguagesScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SourceLanguage.entries.forEach { lang ->
-                val readyMark = if (lang.tag in downloadedCodes) " \u2713" else ""
                 Pill(
-                    text = "${lang.englishName}$readyMark",
+                    text = lang.englishName,
                     selected = settings.sourceLanguage == lang,
                     onClick = { viewModel.update { it.copy(sourceLanguage = lang) } },
                 )
             }
         }
 
-        SectionTitle(stringResource(R.string.language_section_target))
+        Spacer(Modifier.height(16.dp))
         Hairline()
         SettingLine(
-            label = targetName(settings.targetLanguage),
-            value = if (pickingTarget) stringResource(R.string.close) else stringResource(R.string.target_change),
+            label = stringResource(R.string.lang_to_label),
+            value = targetLabel,
             emphasis = true,
-            showChevron = !pickingTarget,
-            showHairline = !pickingTarget,
-            onClick = { pickingTarget = !pickingTarget },
+            onClick = { pickingTarget = true },
         )
-        AnimatedVisibility(
-            visible = pickingTarget,
-            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-                Text(
-                    text = stringResource(R.string.languages_pivot),
-                    style = Serifu.type.caption,
-                    color = c.textSecondary,
-                )
-                Spacer(Modifier.height(10.dp))
-                GroupLabel(stringResource(R.string.target_popular_languages))
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    LanguageModelManager.POPULAR_TARGET_PACKS.forEach { pack ->
-                        Pill(
-                            text = pack.name,
-                            selected = settings.targetLanguage == pack.code,
-                            onClick = {
-                                viewModel.update { it.copy(targetLanguage = pack.code) }
-                                pickingTarget = false
-                                targetQuery = ""
-                            },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                SerifuTextField(
-                    value = targetQuery,
-                    onValueChange = { targetQuery = it },
-                    placeholder = stringResource(R.string.target_search_placeholder),
-                    trailingIcon = if (targetQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { targetQuery = "" }) {
-                                Icon(
-                                    painter = painterResource(SerifuIcons.Close),
-                                    contentDescription = stringResource(R.string.close),
-                                    tint = c.textSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    } else null,
-                )
-                val filteredTargets = remember(targetQuery) {
-                    if (targetQuery.isBlank()) {
-                        TargetLanguage.all
-                    } else {
-                        TargetLanguage.all.filter {
-                            it.englishName.contains(targetQuery, ignoreCase = true) ||
-                                it.tag.contains(targetQuery, ignoreCase = true)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                GroupLabel(stringResource(R.string.target_all_languages, TargetLanguage.all.size))
-                Spacer(Modifier.height(4.dp))
-                Hairline()
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    if (filteredTargets.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.no_apps_match),
-                            style = Serifu.type.caption,
-                            color = c.textSecondary,
-                            modifier = Modifier.padding(vertical = 12.dp),
-                        )
-                    } else {
-                        filteredTargets.forEach { language ->
-                            val selected = settings.targetLanguage == language.tag
-                            SettingLine(
-                                label = language.englishName,
-                                value = if (selected) stringResource(R.string.active_value) else language.tag,
-                                emphasis = selected,
-                                mono = !selected,
-                                showChevron = false,
-                                onClick = {
-                                    viewModel.update { it.copy(targetLanguage = language.tag) }
-                                    pickingTarget = false
-                                    targetQuery = ""
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Hairline()
+        SettingLine(
+            label = stringResource(R.string.lang_engine_label),
+            value = activeEngineLabel,
+            onClick = onOpenEngine,
+        )
 
-        SectionTitle(stringResource(R.string.language_section_downloads))
-        val mlKitTotalMb = remember(allManageablePacks) { allManageablePacks.sumOf { it.sizeMb } }
-        GroupHeader(stringResource(R.string.packs_mlkit_header, mlKitTotalMb))
-        Text(
-            text = stringResource(R.string.packs_mlkit_desc),
-            style = Serifu.type.caption,
-            color = c.textSecondary,
-        )
-        Spacer(Modifier.height(10.dp))
-        if (missingNeeded.isNotEmpty()) {
-            ActionButton(
-                text = stringResource(R.string.packs_download_needed, missingNeeded.size, missingNeeded.sumOf { it.sizeMb }),
-                onClick = {
-                    LanguageModelManager.startDownload(
-                        app.appScope,
-                        missingNeeded.map { it.code }.toSet(),
-                        settings.wifiOnlyDownloads,
-                        context,
-                    )
-                },
+        SectionTitle(stringResource(R.string.lang_offline_models))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Pill(
+                text = stringResource(R.string.engine_tag_mlkit),
+                selected = selectedTab == PackEngineTab.ML_KIT,
+                onClick = { selectedTab = PackEngineTab.ML_KIT },
+                modifier = Modifier.weight(1f),
             )
-        } else {
+            Pill(
+                text = stringResource(R.string.engine_tag_bergamot),
+                selected = selectedTab == PackEngineTab.BERGAMOT,
+                onClick = { selectedTab = PackEngineTab.BERGAMOT },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+
+        if (selectedTab == PackEngineTab.ML_KIT) {
             Text(
-                stringResource(R.string.packs_needed_ready, settings.sourceLanguage.englishName, targetName(settings.targetLanguage)),
-                style = Serifu.type.caption,
-                color = c.primaryText,
+                text = stringResource(R.string.lang_mlkit_summary, installedMlKitCount, allPacks.size, installedMlKitMb),
+                style = Serifu.type.monoSmall,
+                color = c.textSecondary,
             )
-            if (missing.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
+            if (missingNeeded.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
                 ActionButton(
-                    text = stringResource(R.string.packs_download_missing, missing.size, missing.sumOf { it.sizeMb }),
+                    text = stringResource(
+                        R.string.lang_download_pair,
+                        sourceName,
+                        targetLabel,
+                        missingNeeded.sumOf { it.sizeMb },
+                    ),
                     onClick = {
                         LanguageModelManager.startDownload(
                             app.appScope,
-                            missing.map { it.code }.toSet(),
+                            missingNeeded.map { it.code }.toSet(),
                             settings.wifiOnlyDownloads,
                             context,
                         )
                     },
-                    style = ActionStyle.Ghost,
                 )
             }
-        }
-
-        GroupHeader(stringResource(R.string.source_packs))
-        Hairline()
-        LanguageModelManager.SOURCE_PACKS.forEach { pack ->
-            LanguagePackRow(
-                pack = pack,
-                sourceName = settings.sourceLanguage.englishName,
-                targetName = targetName(settings.targetLanguage),
-                isNeeded = pack.code in needed,
-                isDownloaded = pack.code in downloadedCodes,
-                isInProgress = pack.code in inProgressCodes,
-                error = mlKitErrors[pack.code],
-                onDownload = {
-                    LanguageModelManager.startDownload(
-                        app.appScope,
-                        setOf(pack.code),
-                        settings.wifiOnlyDownloads,
-                        context,
-                    )
-                },
-                onDelete = { pendingDelete = pack },
-                onCancel = { LanguageModelManager.cancelDownload(setOf(pack.code)) },
-            )
-        }
-
-        GroupHeader(stringResource(R.string.target_packs))
-        Hairline()
-        val targetPackRows = remember(extraTargetPack) {
-            if (extraTargetPack != null) {
-                listOf(extraTargetPack) + LanguageModelManager.POPULAR_TARGET_PACKS
-            } else {
-                LanguageModelManager.POPULAR_TARGET_PACKS
-            }
-        }
-        targetPackRows.forEach { pack ->
-            LanguagePackRow(
-                pack = pack,
-                sourceName = settings.sourceLanguage.englishName,
-                targetName = targetName(settings.targetLanguage),
-                isNeeded = pack.code in needed,
-                isDownloaded = pack.code in downloadedCodes,
-                isInProgress = pack.code in inProgressCodes,
-                error = mlKitErrors[pack.code],
-                onDownload = {
-                    LanguageModelManager.startDownload(
-                        app.appScope,
-                        setOf(pack.code),
-                        settings.wifiOnlyDownloads,
-                        context,
-                    )
-                },
-                onDelete = { pendingDelete = pack },
-                onCancel = { LanguageModelManager.cancelDownload(setOf(pack.code)) },
-            )
-        }
-
-        val bergamotTotalMb = remember(bergamotInstalled) { bergamotInstalled.sumOf { it.sizeMb } }
-        GroupHeader(stringResource(R.string.packs_bergamot_header, bergamotTotalMb))
-        Text(
-            text = stringResource(R.string.packs_bergamot_desc),
-            style = Serifu.type.caption,
-            color = c.textSecondary,
-        )
-        Spacer(Modifier.height(10.dp))
-        if (bergamotInstalled.isEmpty()) {
-            Text(
-                text = stringResource(R.string.bergamot_none_installed),
-                style = Serifu.type.caption,
-                color = c.textSecondary,
-            )
-        } else {
+            Spacer(Modifier.height(12.dp))
             Hairline()
-            bergamotInstalled.forEach { model ->
+            allPacks.forEach { pack ->
+                LanguagePackRow(
+                    pack = pack,
+                    isNeeded = pack.code in needed,
+                    isDownloaded = pack.code in downloadedCodes,
+                    isInProgress = pack.code in inProgressCodes,
+                    error = mlKitErrors[pack.code],
+                    onDownload = {
+                        LanguageModelManager.startDownload(
+                            app.appScope,
+                            setOf(pack.code),
+                            settings.wifiOnlyDownloads,
+                            context,
+                        )
+                    },
+                    onDelete = { pendingDelete = pack },
+                    onCancel = { LanguageModelManager.cancelDownload(setOf(pack.code)) },
+                )
+            }
+        } else {
+            val route = resolvedRoute.route
+            val routeKeys = route?.let { app.bergamotModels.routeStorageKeys(it) }.orEmpty()
+            val routeReady = route != null && routeKeys.isNotEmpty() && routeKeys.all { it in bergamotReadyKeys }
+            val routeDownloading = routeKeys.any { it in bergamotInProgress }
+            val routeProgress = routeKeys.firstNotNullOfOrNull { bergamotProgress[it] }
+            val routeError = routeKeys.firstNotNullOfOrNull { bergamotErrors[it] }
+            val variantLabel = if (settings.bergamotVariant == ModelVariant.LITE) {
+                stringResource(R.string.engine_bergamot_lite)
+            } else {
+                stringResource(R.string.engine_bergamot_full)
+            }
+
+            Hairline()
+            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .padding(vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -471,48 +368,128 @@ fun LanguagesScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = stringResource(
-                                    R.string.bergamot_model_row,
-                                    model.from,
-                                    model.to,
-                                    model.architecture,
-                                    model.sizeMb,
-                                ),
+                                text = "$sourceName \u2192 $targetLabel",
                                 style = Serifu.type.body,
                                 color = c.text,
                             )
-                            StatusBadge(text = stringResource(R.string.engine_tag_bergamot))
+                            StatusBadge(text = stringResource(R.string.lang_active_badge))
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        val subtitle = when {
+                            !BergamotNative.available -> stringResource(R.string.engine_bergamot_native_missing)
+                            resolvedRoute.loading -> stringResource(R.string.model_bergamot_resolving)
+                            route == null -> stringResource(R.string.engine_bergamot_unsupported, sourceName, targetLabel)
+                            routeDownloading -> stringResource(R.string.pack_downloading)
+                            routeError != null -> routeError.label()
+                            routeReady -> stringResource(R.string.lang_bergamot_pair_ready, route.sizeMb)
+                            else -> stringResource(R.string.lang_bergamot_pair_size, route.sizeMb, variantLabel)
                         }
                         Text(
-                            text = stringResource(R.string.pack_on_phone),
+                            text = subtitle,
                             style = Serifu.type.caption,
-                            color = c.textSecondary,
+                            color = if (routeError != null || routeDownloading) c.primaryText else c.textSecondary,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Pill(
-                        text = stringResource(R.string.delete),
-                        selected = false,
-                        onClick = { pendingBergamotDelete = model },
-                    )
+                    if (BergamotNative.available && route != null) {
+                        Spacer(Modifier.width(12.dp))
+                        when {
+                            routeDownloading -> Pill(
+                                text = stringResource(R.string.download_cancel),
+                                selected = false,
+                                onClick = { app.bergamotModels.cancelRouteDownload(route) },
+                            )
+                            routeReady -> Pill(
+                                text = stringResource(R.string.packs_delete_action),
+                                selected = false,
+                                onClick = {
+                                    coroutineScope.launch {
+                                        when (route) {
+                                            is ModelRoute.Direct -> app.bergamotModels.deletePair(
+                                                route.model.from,
+                                                route.model.to,
+                                                route.model.architecture,
+                                            )
+                                            is ModelRoute.Pivot -> {
+                                                app.bergamotModels.deletePair(
+                                                    route.first.from,
+                                                    route.first.to,
+                                                    route.first.architecture,
+                                                )
+                                                app.bergamotModels.deletePair(
+                                                    route.second.from,
+                                                    route.second.to,
+                                                    route.second.architecture,
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                            routeError != null -> Pill(
+                                text = stringResource(R.string.download_retry),
+                                selected = true,
+                                onClick = {
+                                    app.bergamotModels.startDownloadRoute(app.appScope, route, settings.wifiOnlyDownloads)
+                                },
+                            )
+                            else -> Pill(
+                                text = stringResource(R.string.download),
+                                selected = true,
+                                onClick = {
+                                    app.bergamotModels.startDownloadRoute(app.appScope, route, settings.wifiOnlyDownloads)
+                                },
+                            )
+                        }
+                    }
                 }
+                if (resolvedRoute.loading || routeDownloading) {
+                    Spacer(Modifier.height(10.dp))
+                    val fraction = routeProgress?.takeIf { it.totalBytes > 0L }?.let {
+                        (it.downloadedBytes.toFloat() / it.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    }
+                    SerifuProgressBar(progress = if (routeDownloading) fraction else null)
+                }
+            }
+            Hairline()
+
+            if (bergamotInstalled.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                GroupLabel(stringResource(R.string.lang_bergamot_installed))
+                Spacer(Modifier.height(6.dp))
                 Hairline()
+                bergamotInstalled.forEach { model ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "${model.from} \u2192 ${model.to}",
+                                style = Serifu.type.body,
+                                color = c.text,
+                            )
+                            Text(
+                                text = "${model.architecture} \u00B7 ${model.sizeMb} MB",
+                                style = Serifu.type.monoSmall,
+                                color = c.textSecondary,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Pill(
+                            text = stringResource(R.string.packs_delete_action),
+                            selected = false,
+                            onClick = { pendingBergamotDelete = model },
+                        )
+                    }
+                    Hairline()
+                }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        ActionButton(
-            text = stringResource(R.string.packs_bergamot_cta),
-            onClick = {
-                viewModel.update {
-                    it.copy(quality = QualityMode.FAST, onDeviceEngine = OnDeviceEngine.BERGAMOT)
-                }
-                onOpenEngine()
-            },
-            style = ActionStyle.Ghost,
-        )
 
-        SectionTitle(stringResource(R.string.language_section_network))
-        Hairline()
+        Spacer(Modifier.height(16.dp))
         SwitchLine(
             label = stringResource(R.string.wifi_only),
             checked = settings.wifiOnlyDownloads,
@@ -523,18 +500,103 @@ fun LanguagesScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GroupHeader(text: String) {
-    Spacer(Modifier.height(20.dp))
-    Text(text, style = Serifu.type.caption.copy(fontWeight = FontWeight.SemiBold), color = Serifu.colors.textSecondary)
-    Spacer(Modifier.height(6.dp))
+private fun TargetLanguageSheet(
+    selectedTag: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = Serifu.colors
+    var query by rememberSaveable { mutableStateOf("") }
+    val filtered = remember(query) {
+        if (query.isBlank()) {
+            TargetLanguage.all
+        } else {
+            TargetLanguage.all.filter {
+                it.englishName.contains(query, ignoreCase = true) ||
+                    it.tag.contains(query, ignoreCase = true)
+            }
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = c.surface,
+        contentColor = c.text,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Serifu.margin)
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.lang_target_sheet_title),
+                style = Serifu.type.headline,
+                color = c.text,
+            )
+            Spacer(Modifier.height(12.dp))
+            SerifuTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = stringResource(R.string.target_search_placeholder),
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                painter = painterResource(SerifuIcons.Close),
+                                contentDescription = stringResource(R.string.close),
+                                tint = c.textSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                } else null,
+            )
+            if (query.isBlank()) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LanguageModelManager.POPULAR_TARGET_PACKS.forEach { pack ->
+                        Pill(
+                            text = pack.name,
+                            selected = selectedTag == pack.code,
+                            onClick = { onSelect(pack.code) },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Hairline()
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+            ) {
+                items(filtered, key = { it.tag }) { language ->
+                    val selected = selectedTag == language.tag
+                    SettingLine(
+                        label = language.englishName,
+                        value = if (selected) stringResource(R.string.active_value) else language.tag,
+                        emphasis = selected,
+                        mono = !selected,
+                        showChevron = false,
+                        onClick = { onSelect(language.tag) },
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun LanguagePackRow(
     pack: LanguagePack,
-    sourceName: String,
-    targetName: String,
     isNeeded: Boolean,
     isDownloaded: Boolean,
     isInProgress: Boolean,
@@ -548,7 +610,7 @@ private fun LanguagePackRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 60.dp)
+                .heightIn(min = 56.dp)
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -558,22 +620,22 @@ private fun LanguagePackRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        if (pack.nativeName == pack.name) pack.name else "${pack.name} \u00B7 ${pack.nativeName}",
+                        text = if (pack.nativeName == pack.name) pack.name else "${pack.name} \u00B7 ${pack.nativeName}",
                         style = Serifu.type.body,
                         color = c.text,
                     )
-                    StatusBadge(text = stringResource(R.string.engine_tag_mlkit))
-                    if (isNeeded && !isDownloaded && !isInProgress) {
-                        StatusBadge(text = stringResource(R.string.packs_needed_badge), highlighted = true)
+                    if (isNeeded) {
+                        StatusBadge(
+                            text = stringResource(R.string.lang_active_badge),
+                            highlighted = !isDownloaded && !isInProgress,
+                        )
                     }
                 }
-                val mlKitTag = stringResource(R.string.engine_tag_mlkit)
                 val (statusText, statusColor) = when {
-                    isInProgress -> stringResource(R.string.pack_downloading_engine, mlKitTag) to c.primaryText
-                    error != null -> stringResource(R.string.pack_error_engine, mlKitTag, error.label()) to c.primaryText
+                    isInProgress -> stringResource(R.string.pack_downloading) to c.primaryText
+                    error != null -> error.label() to c.primaryText
                     isDownloaded -> stringResource(R.string.pack_ready, pack.sizeMb) to c.textSecondary
-                    isNeeded -> stringResource(R.string.pack_needed, sourceName, targetName) to c.primaryText
-                    else -> stringResource(R.string.pack_not_downloaded, pack.sizeMb) to c.textSecondary
+                    else -> "${pack.sizeMb} MB" to c.textSecondary
                 }
                 Text(statusText, style = Serifu.type.caption, color = statusColor)
             }
@@ -584,7 +646,7 @@ private fun LanguagePackRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
                         color = c.primary,
                     )
