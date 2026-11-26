@@ -20,6 +20,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.serifu.core.Tuning
 import app.walsoup.serifu.SerifuApp
+import app.walsoup.serifu.ui.book.BookLibraryScreen
+import app.walsoup.serifu.ui.book.BookReaderScreen
 import app.walsoup.serifu.ui.home.HomeScreen
 import app.walsoup.serifu.ui.home.HomeViewModel
 import app.walsoup.serifu.ui.onboarding.OnboardingScreen
@@ -41,13 +43,20 @@ object Routes {
     const val Engine = "settings/engine"
     const val Debug = "settings/debug"
     const val About = "about"
+    const val Book = "book"
+    const val BookReader = "book/{id}"
 
     fun onboarding(step: Int) = "onboarding/$step"
+    fun bookReader(id: String) = "book/$id"
 
     fun start(onboardingDone: Boolean): String = if (onboardingDone) Home else onboarding(1)
 
     fun allows(route: String): Boolean {
         if (route in ALLOWED) return true
+        if (route.startsWith("book/")) {
+            val id = route.removePrefix("book/")
+            return id.isNotBlank() && '/' !in id
+        }
         if (!route.startsWith("onboarding/")) return false
         val step = route.removePrefix("onboarding/").toIntOrNull() ?: return false
         return step in 1..Tuning.ONBOARDING_STEPS && route == onboarding(step)
@@ -55,7 +64,7 @@ object Routes {
 
     fun allowed(route: String?): String? = route?.takeIf { allows(it) }
 
-    private val ALLOWED = setOf(Home, Languages, Readers, Lettering, Behaviour, Engine, Debug, About)
+    private val ALLOWED = setOf(Home, Languages, Readers, Lettering, Behaviour, Engine, Debug, About, Book)
 }
 
 @Composable
@@ -163,6 +172,22 @@ fun SerifuNavHost(
         }
         composable(Routes.Debug) { DebugScreen(viewModel) { nav.popSafely() } }
         composable(Routes.About) { AboutScreen { nav.popSafely() } }
+        composable(Routes.Book) {
+            BookLibraryScreen(
+                onBack = { nav.popSafely() },
+                onOpenBook = { id -> nav.navigate(Routes.bookReader(id)) },
+            )
+        }
+        composable(
+            route = Routes.BookReader,
+            arguments = listOf(navArgument("id") { type = NavType.StringType }),
+        ) { entry ->
+            val id = entry.arguments?.getString("id").orEmpty()
+            BookReaderScreen(
+                bookId = id,
+                onBack = { nav.popSafely() },
+            )
+        }
     }
 }
 

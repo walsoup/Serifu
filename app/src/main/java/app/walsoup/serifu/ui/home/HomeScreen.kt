@@ -361,6 +361,11 @@ fun HomeScreen(
                 onClick = { onNavigate(Routes.Debug) },
             )
             SettingLine(
+                label = stringResource(R.string.book_entry_title),
+                subtitle = stringResource(R.string.book_entry_subtitle),
+                onClick = { onNavigate(Routes.Book) },
+            )
+            SettingLine(
                 label = stringResource(R.string.about_label),
                 value = "v$version",
                 mono = true,
