@@ -18,6 +18,7 @@ object LineFilter {
     private val punctuationOnly = Regex("^[\\p{P}\\s·・—–-]+$")
     private val latinOnly = Regex("^[A-Za-z0-9\\p{P}\\s·・—–-]+$")
     private val hasCjk = Regex("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]")
+    private val hasLatinAlnum = Regex("[A-Za-z0-9]")
 
     fun keep(
         lines: List<OcrLine>,
@@ -35,8 +36,17 @@ object LineFilter {
             // A recognizer with no confidence score reports 0 for every line. Dropping those would erase the page.
             if (line.confidence > 0f && line.confidence < Tuning.LINE_MIN_CONFIDENCE) return@mapNotNull null
             val cjkCount = hasCjk.findAll(text).count()
-            if (skipLatin && (latinOnly.matches(foldFullwidth(text)) || cjkCount == 0 || (text.length >= 4 && cjkCount.toFloat() / text.length < 0.25f))) {
-                return@mapNotNull null
+            if (skipLatin) {
+                val folded = foldFullwidth(text)
+                val latinCount = hasLatinAlnum.findAll(folded).count()
+                val letterCount = cjkCount + latinCount
+                // Compare CJK share against actual letters/digits rather than total length so
+                // punctuation and prolonged-sound marks (e.g. "何……!?", "えーーーー") are never dropped.
+                if (latinOnly.matches(folded) || cjkCount == 0 ||
+                    (letterCount >= 4 && cjkCount.toFloat() / letterCount < 0.25f)
+                ) {
+                    return@mapNotNull null
+                }
             }
             if (pill != null && !pill.isEmpty && pill.contains(box)) return@mapNotNull null
             val orientation = orientationOf(line)
