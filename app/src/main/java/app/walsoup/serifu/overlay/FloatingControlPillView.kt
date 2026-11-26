@@ -37,7 +37,8 @@ interface PillHost {
     fun geometry(): ScreenGeometry
     fun onTap()
     fun onOutside()
-    fun onLongPress()
+    fun onDoubleTap()
+    fun onHold(held: Boolean)
     fun onDocked(side: PillSide, yFraction: Float)
     fun hapticsEnabled(): Boolean
 }
@@ -73,10 +74,6 @@ class FloatingControlPillView(context: Context) : View(context) {
     private var dockedEnd = true
     private var dragging = false
     private var springing = false
-    private var longPressed = false
-    private var downRawX = 0f
-    private var downRawY = 0f
-    private var downTime = 0L
     private var grabDx = 0f
     private var grabDy = 0f
     private var ringAlpha = 1f
@@ -85,15 +82,16 @@ class FloatingControlPillView(context: Context) : View(context) {
     private var spring: SpringAnimation? = null
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
-    private val tapTimeout = ViewConfiguration.getTapTimeout().toLong()
     private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
     private val doubleTapSlop = ViewConfiguration.get(context).scaledDoubleTapSlop
-    private val doubleTapTimeout = 250L
+    private val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
 
-    private var lastTapUpTime = 0L
-    private var lastTapUpX = 0f
-    private var lastTapUpY = 0f
-    private var isPotentialDoubleTap = false
+    private val classifier = PillGestureClassifier(
+        touchSlop = slop.toFloat(),
+        doubleTapSlop = doubleTapSlop.toFloat(),
+        longPressTimeoutMs = longPressTimeout,
+        doubleTapTimeoutMs = doubleTapTimeout,
+    )
 
     private var currentScale = 1.0f
     private var scaleAnimator: ValueAnimator? = null
@@ -128,20 +126,50 @@ class FloatingControlPillView(context: Context) : View(context) {
     }
 
     private val singleTapRunnable = Runnable {
-        lastTapUpTime = 0L
-        isPotentialDoubleTap = false
-        host?.onTap()
+        dispatchGestureEvents(classifier.onDoubleTapTimeout(SystemClock.uptimeMillis()))
     }
 
     private val longPressRunnable = Runnable {
-        if (!dragging) {
-            longPressed = true
-            isPotentialDoubleTap = false
-            lastTapUpTime = 0L
-            removeCallbacks(singleTapRunnable)
-            haptic(Haptic.LONG_PRESS)
-            host?.onLongPress()
+        dispatchGestureEvents(classifier.onLongPressTimeout(SystemClock.uptimeMillis()))
+    }
+
+    private fun dispatchGestureEvents(events: List<PillGestureEvent>) {
+        for (event in events) {
+            when (event) {
+                PillGestureEvent.Tap -> host?.onTap()
+                PillGestureEvent.DoubleTap -> host?.onDoubleTap()
+                PillGestureEvent.HoldStart -> {
+                    haptic(Haptic.LONG_PRESS)
+                    host?.onHold(true)
+                }
+                PillGestureEvent.HoldEnd -> host?.onHold(false)
+                is PillGestureEvent.DragStart -> {
+                    dragging = true
+                    scaleAnimator?.cancel()
+                    currentScale = 1.0f
+                    removeCallbacks(singleTapRunnable)
+                    removeCallbacks(longPressRunnable)
+                    setLayerType(LAYER_TYPE_SOFTWARE, null)
+                    moveDrag(event.x, event.y)
+                }
+                is PillGestureEvent.Drag -> moveDrag(event.x, event.y)
+                is PillGestureEvent.DragEnd -> {
+                    dragging = false
+                    setLayerType(LAYER_TYPE_NONE, null)
+                    springToNearestEdge()
+                }
+            }
         }
+    }
+
+    private fun moveDrag(rawX: Float, rawY: Float) {
+        val layout = params ?: return
+        val geo = host?.geometry()
+        layout.x = (rawX - grabDx).roundToInt()
+        val proposed = (rawY - grabDy).roundToInt()
+        layout.y = if (geo == null) proposed else proposed.coerceIn(minY(geo), maxY(geo))
+        pushLayout()
+        invalidate()
     }
     private val idleRunnable = Runnable {
         animate().alpha(idleAlpha).setDuration(Tuning.PILL_ALPHA_FADE_MS.toLong()).start()
@@ -242,6 +270,7 @@ class FloatingControlPillView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        dispatchGestureEvents(classifier.onCancel())
         breathe.cancel()
         spinner.cancel()
         scaleAnimator?.cancel()
@@ -256,9 +285,9 @@ class FloatingControlPillView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_OUTSIDE -> {
-                isPotentialDoubleTap = false
-                lastTapUpTime = 0L
+                removeCallbacks(longPressRunnable)
                 removeCallbacks(singleTapRunnable)
+                dispatchGestureEvents(classifier.onCancel())
                 animateScale(1.0f, 120L)
                 host?.onOutside()
                 return true
@@ -267,83 +296,39 @@ class FloatingControlPillView(context: Context) : View(context) {
                 wake()
                 spring?.cancel()
                 springing = false
-                dragging = false
-                longPressed = false
                 animateScale(0.92f, 80L)
-                downRawX = event.rawX
-                downRawY = event.rawY
-                downTime = event.eventTime
                 val layout = params
                 if (layout != null) {
                     grabDx = event.rawX - layout.x
                     grabDy = event.rawY - layout.y
                 }
-                val now = SystemClock.uptimeMillis()
-                if (lastTapUpTime > 0L && (now - lastTapUpTime) < doubleTapTimeout &&
-                    hypot(event.rawX - lastTapUpX, event.rawY - lastTapUpY) < doubleTapSlop
-                ) {
-                    isPotentialDoubleTap = true
-                    removeCallbacks(singleTapRunnable)
-                } else {
-                    isPotentialDoubleTap = false
-                }
+                removeCallbacks(singleTapRunnable)
                 removeCallbacks(longPressRunnable)
+                dispatchGestureEvents(classifier.onDown(event.rawX, event.rawY, event.eventTime))
                 postDelayed(longPressRunnable, longPressTimeout)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val distance = hypot(event.rawX - downRawX, event.rawY - downRawY)
-                if (!dragging && distance > slop) {
-                    dragging = true
-                    scaleAnimator?.cancel()
-                    currentScale = 1.0f
-                    isPotentialDoubleTap = false
-                    lastTapUpTime = 0L
-                    removeCallbacks(singleTapRunnable)
-                    removeCallbacks(longPressRunnable)
-                    setLayerType(LAYER_TYPE_SOFTWARE, null)
-                }
-                if (dragging) {
-                    val layout = params ?: return true
-                    val geo = host?.geometry()
-                    layout.x = (event.rawX - grabDx).roundToInt()
-                    val proposed = (event.rawY - grabDy).roundToInt()
-                    layout.y = if (geo == null) proposed else proposed.coerceIn(minY(geo), maxY(geo))
-                    pushLayout()
-                    invalidate()
-                }
+                dispatchGestureEvents(classifier.onMove(event.rawX, event.rawY))
                 return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPressRunnable)
-                if (dragging) {
-                    dragging = false
-                    isPotentialDoubleTap = false
-                    lastTapUpTime = 0L
-                    removeCallbacks(singleTapRunnable)
-                    setLayerType(LAYER_TYPE_NONE, null)
-                    springToNearestEdge()
-                } else if (!longPressed && event.actionMasked == MotionEvent.ACTION_UP) {
-                    animateScale(1.0f, 150L, overshoot = true)
-                    if (isPotentialDoubleTap) {
-                        // Double-tap is reserved: it deliberately does nothing so it
-                        // cannot compete with long-press (the HUD opener) or tap (translate).
-                        isPotentialDoubleTap = false
-                        lastTapUpTime = 0L
-                        removeCallbacks(singleTapRunnable)
-                    } else {
-                        lastTapUpTime = SystemClock.uptimeMillis()
-                        lastTapUpX = event.rawX
-                        lastTapUpY = event.rawY
-                        removeCallbacks(singleTapRunnable)
-                        postDelayed(singleTapRunnable, doubleTapTimeout)
-                    }
-                } else {
-                    animateScale(1.0f, 150L, overshoot = true)
-                    isPotentialDoubleTap = false
-                    lastTapUpTime = 0L
-                    removeCallbacks(singleTapRunnable)
+                animateScale(1.0f, 150L, overshoot = true)
+                val events = classifier.onUp(event.rawX, event.rawY, event.eventTime)
+                dispatchGestureEvents(events)
+                if (events.isEmpty()) {
+                    postDelayed(singleTapRunnable, doubleTapTimeout)
                 }
+                wake()
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+                removeCallbacks(singleTapRunnable)
+                animateScale(1.0f, 150L, overshoot = true)
+                dispatchGestureEvents(classifier.onCancel())
                 wake()
                 invalidate()
                 return true

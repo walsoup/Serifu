@@ -223,13 +223,17 @@ class TranslationCoordinator(
         send(Event.TouchDown)
     }
 
-    override fun onPillLongPress() {
+    override fun onPillDoubleTap() {
         if (overlays.isHudShowing) {
             overlays.dismissHud(animated = true)
             return
         }
         overlays.showHud(HudModel(settings.sourceLanguage, settings.mode, paused, phaseWord()))
         send(Event.HudOpened)
+    }
+
+    override fun onPillHold(held: Boolean) {
+        overlays.canvas.peek(held)
     }
 
     override fun onPillDocked(side: PillSide, yFraction: Float) {
