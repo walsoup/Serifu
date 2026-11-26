@@ -19,7 +19,8 @@ import app.serifu.core.model.TriggerMode
 interface OverlayEvents {
     fun onPillTap()
     fun onPillOutside()
-    fun onPillLongPress()
+    fun onPillDoubleTap()
+    fun onPillHold(held: Boolean)
     fun onPillDocked(side: PillSide, yFraction: Float)
     fun hapticsEnabled(): Boolean
     fun onSource(language: SourceLanguage)
@@ -91,14 +92,20 @@ class OverlayManager(
         if (!visible) dismissHud(animated = false)
     }
 
-    fun showHud(model: HudModel) {
+    fun showHud(model: HudModel, retried: Boolean = false) {
         if (isHudShowing) {
             dismissHud(animated = true)
             return
         }
+        val pillRect = pillRectOnScreen()
+        if (pillRect == null) {
+            if (!retried) {
+                pill.post { if (attached) showHud(model, retried = true) }
+            }
+            return
+        }
         hud.render(model)
         val geo = geometry()
-        val pillRect = pillRectOnScreen() ?: return
         val width = service.dp(Tuning.HUD_WIDTH_DP)
         hud.tailTowardEnd = pillRect.centerX > geo.width / 2
         hud.measure(
@@ -256,7 +263,9 @@ class OverlayManager(
 
     override fun onOutside() = events?.onPillOutside() ?: Unit
 
-    override fun onLongPress() = events?.onPillLongPress() ?: Unit
+    override fun onDoubleTap() = events?.onPillDoubleTap() ?: Unit
+
+    override fun onHold(held: Boolean) = events?.onPillHold(held) ?: Unit
 
     override fun onDocked(side: PillSide, yFraction: Float) {
         events?.onPillDocked(side, yFraction)
