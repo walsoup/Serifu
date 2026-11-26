@@ -187,7 +187,11 @@ fun ActiveModelStatusCard(
                 val stageText = when (activeProgress?.stage) {
                     DownloadStage.VERIFYING -> stringResource(R.string.model_status_verifying)
                     DownloadStage.CATALOG -> stringResource(R.string.model_status_catalog)
-                    else -> stringResource(R.string.model_status_downloading, "$sourceName → $targetLabel")
+                    else -> stringResource(
+                        R.string.model_status_downloading_engine,
+                        "$sourceName → $targetLabel",
+                        stringResource(R.string.engine_tag_bergamot),
+                    )
                 }
                 Row(
                     Modifier.fillMaxWidth(),
@@ -243,6 +247,7 @@ fun ActiveModelStatusCard(
         if (activeError != null && route != null) {
             ErrorDownloadCard(
                 error = activeError,
+                engineLabel = stringResource(R.string.engine_tag_bergamot),
                 onRetry = {
                     app.bergamotModels.startDownloadRoute(app.appScope, route, settings.wifiOnlyDownloads)
                 },
@@ -389,7 +394,11 @@ fun ActiveModelStatusCard(
     if (mlKitDownloading) {
         StatusCardContainer(attention = false, modifier = modifier) {
             Text(
-                text = stringResource(R.string.model_status_downloading, "$sourceName → $targetLabel"),
+                text = stringResource(
+                    R.string.model_status_downloading_engine,
+                    "$sourceName → $targetLabel",
+                    stringResource(R.string.engine_tag_mlkit),
+                ),
                 style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
                 color = Serifu.colors.text,
             )
@@ -410,6 +419,7 @@ fun ActiveModelStatusCard(
     if (mlKitError != null) {
         ErrorDownloadCard(
             error = mlKitError,
+            engineLabel = stringResource(R.string.engine_tag_mlkit),
             onRetry = {
                 val codes = missingMlKitCodes.ifEmpty { neededCodes }.toSet()
                 LanguageModelManager.startDownload(app.appScope, codes, settings.wifiOnlyDownloads, context)
@@ -533,6 +543,7 @@ fun DownloadError.label(): String = when (kind) {
 @Composable
 private fun ErrorDownloadCard(
     error: DownloadError,
+    engineLabel: String,
     onRetry: () -> Unit,
     onUseMobileData: () -> Unit,
     modifier: Modifier = Modifier,
@@ -541,11 +552,18 @@ private fun ErrorDownloadCard(
     val c = Serifu.colors
     val detail = error.label()
     StatusCardContainer(attention = true, modifier = modifier) {
-        Text(
-            text = stringResource(R.string.model_error_title),
-            style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
-            color = c.primaryText,
-        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.model_error_title),
+                style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
+                color = c.primaryText,
+            )
+            StatusBadge(text = engineLabel, warning = true)
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             text = detail,
