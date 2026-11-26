@@ -10,4 +10,15 @@
     <string name="pack_error_engine">%1$s — %2$s</string>
     <string name="model_status_downloading_engine">%1$s · %2$s — downloading</string>
     <string name="model_status_error_engine">%1$s · %2$s — %3$s</string>
+    <string name="lang_from_label">From</string>
+    <string name="lang_to_label">Translate to</string>
+    <string name="lang_engine_label">Engine</string>
+    <string name="lang_offline_models">Offline models</string>
+    <string name="lang_mlkit_summary">%1$d of %2$d installed · %3$d MB</string>
+    <string name="lang_download_pair">Download %1$s → %2$s (%3$d MB)</string>
+    <string name="lang_active_badge">Active</string>
+    <string name="lang_bergamot_pair_ready">Installed · %1$d MB</string>
+    <string name="lang_bergamot_pair_size">%1$d MB · %2$s</string>
+    <string name="lang_bergamot_installed">Installed models</string>
+    <string name="lang_target_sheet_title">Translate to</string>
 </resources>

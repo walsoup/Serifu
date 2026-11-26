@@ -1,14 +1,15 @@
 package app.walsoup.serifu.ui.nav
 
 import androidx.activity.ComponentActivity
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -20,6 +21,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.serifu.core.Tuning
 import app.walsoup.serifu.SerifuApp
+import app.walsoup.serifu.ui.design.Serifu
 import app.walsoup.serifu.ui.book.BookLibraryScreen
 import app.walsoup.serifu.ui.book.BookReaderScreen
 import app.walsoup.serifu.ui.home.HomeScreen
@@ -104,34 +106,24 @@ fun SerifuNavHost(
             android.util.Log.w("SerifuNav", "Rejected navigation route", e)
         }
     }
-    val emphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
-    val emphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+    val navSpec = tween<androidx.compose.ui.unit.IntOffset>(280, easing = FastOutSlowInEasing)
     NavHost(
         navController = nav,
         startDestination = Routes.start(onboardingDone),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Serifu.colors.bg),
         enterTransition = {
-            slideInHorizontally(
-                animationSpec = tween(300, easing = emphasizedDecelerate),
-                initialOffsetX = { it / 10 },
-            ) + fadeIn(animationSpec = tween(210, delayMillis = 90))
+            slideInHorizontally(animationSpec = navSpec) { it }
         },
         exitTransition = {
-            slideOutHorizontally(
-                animationSpec = tween(300, easing = emphasizedAccelerate),
-                targetOffsetX = { -it / 10 },
-            ) + fadeOut(animationSpec = tween(90))
+            slideOutHorizontally(animationSpec = navSpec) { -it / 4 }
         },
         popEnterTransition = {
-            slideInHorizontally(
-                animationSpec = tween(300, easing = emphasizedDecelerate),
-                initialOffsetX = { -it / 10 },
-            ) + fadeIn(animationSpec = tween(210, delayMillis = 90))
+            slideInHorizontally(animationSpec = navSpec) { -it / 4 }
         },
         popExitTransition = {
-            slideOutHorizontally(
-                animationSpec = tween(300, easing = emphasizedAccelerate),
-                targetOffsetX = { it / 10 },
-            ) + fadeOut(animationSpec = tween(90))
+            slideOutHorizontally(animationSpec = navSpec) { it }
         },
     ) {
         composable(Routes.Home) {
