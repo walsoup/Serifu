@@ -5,14 +5,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -27,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.walsoup.serifu.R
@@ -35,14 +39,14 @@ import app.walsoup.serifu.book.BookJob
 import app.walsoup.serifu.book.BookJobStatus
 import app.walsoup.serifu.book.BookJobStore
 import app.walsoup.serifu.book.BookTranslationService
-import app.walsoup.serifu.ui.design.ActionButton
-import app.walsoup.serifu.ui.design.ActionStyle
 import app.walsoup.serifu.ui.design.Hairline
+import app.walsoup.serifu.ui.design.Pill
+import app.walsoup.serifu.ui.design.SectionTitle
 import app.walsoup.serifu.ui.design.Serifu
+import app.walsoup.serifu.ui.design.SerifuConfirmDialog
+import app.walsoup.serifu.ui.design.SerifuProgressBar
+import app.walsoup.serifu.ui.design.SettingLine
 import app.walsoup.serifu.ui.design.TopBar
-import com.walsoup.linen.ConfirmDialog
-import com.walsoup.linen.EmptyState
-import com.walsoup.linen.LinenDimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -122,36 +126,24 @@ fun BookLibraryScreen(
         }
     }
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(c.bg)
-            .systemBarsPadding(),
+            .systemBarsPadding()
+            .padding(horizontal = Serifu.margin),
     ) {
-        TopBar(
-            onBack = onBack,
-            title = stringResource(R.string.book_library_title),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = LinenDimens.ScreenMargin, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ActionButton(
-                text = stringResource(R.string.book_import_images),
-                onClick = { imagesLauncher.launch(arrayOf("image/*")) },
-                style = ActionStyle.Tonal,
-                modifier = Modifier.weight(1f),
+        item(key = "header") {
+            TopBar(
+                onBack = onBack,
+                title = stringResource(R.string.book_library_title),
             )
-            ActionButton(
-                text = stringResource(R.string.book_import_folder),
-                onClick = { folderLauncher.launch(null) },
-                style = ActionStyle.Tonal,
-                modifier = Modifier.weight(1f),
-            )
-            ActionButton(
-                text = stringResource(R.string.book_import_cbz_pdf),
+            SectionTitle(stringResource(R.string.book_section_import))
+            Hairline()
+            SettingLine(
+                label = stringResource(R.string.book_import_cbz_pdf),
+                value = stringResource(R.string.book_pick_file),
+                emphasis = true,
                 onClick = {
                     archiveLauncher.launch(
                         arrayOf(
@@ -163,37 +155,52 @@ fun BookLibraryScreen(
                         ),
                     )
                 },
-                style = ActionStyle.Primary,
-                modifier = Modifier.weight(1f),
             )
+            SettingLine(
+                label = stringResource(R.string.book_import_folder),
+                value = stringResource(R.string.book_pick_folder),
+                onClick = { folderLauncher.launch(null) },
+            )
+            SettingLine(
+                label = stringResource(R.string.book_import_images),
+                value = stringResource(R.string.book_pick_pages),
+                onClick = { imagesLauncher.launch(arrayOf("image/*")) },
+            )
+            SectionTitle(stringResource(R.string.book_section_library))
+            Hairline()
         }
-        Hairline()
 
         if (jobs.isEmpty()) {
-            EmptyState(
-                text = stringResource(R.string.book_library_empty),
-                modifier = Modifier.weight(1f),
-            )
-        } else {
-            LazyColumn(modifier = Modifier.weight(1f)) {
-                items(jobs, key = { it.id }) { job ->
-                    val isRunning = runningJobId == job.id || job.status == BookJobStatus.RUNNING
-                    BookJobRow(
-                        job = job,
-                        isRunning = isRunning,
-                        onOpen = { onOpenBook(job.id) },
-                        onCancel = { BookTranslationService.cancel(context) },
-                        onResume = { BookTranslationService.start(context, job.id) },
-                        onDelete = { deleteTarget = job },
-                    )
-                    Hairline()
-                }
+            item(key = "empty") {
+                Text(
+                    text = stringResource(R.string.book_library_empty),
+                    style = t.caption,
+                    color = c.textSecondary,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
             }
+        } else {
+            items(jobs, key = { it.id }) { job ->
+                val isRunning = runningJobId == job.id || job.status == BookJobStatus.RUNNING
+                BookJobRow(
+                    job = job,
+                    isRunning = isRunning,
+                    onOpen = { onOpenBook(job.id) },
+                    onCancel = { BookTranslationService.cancel(context) },
+                    onResume = { BookTranslationService.start(context, job.id) },
+                    onDelete = { deleteTarget = job },
+                )
+                Hairline()
+            }
+        }
+
+        item(key = "bottom_spacer") {
+            Spacer(Modifier.height(24.dp))
         }
     }
 
     deleteTarget?.let { target ->
-        ConfirmDialog(
+        SerifuConfirmDialog(
             title = stringResource(R.string.book_delete_title),
             text = stringResource(R.string.book_delete_body, target.title),
             confirmLabel = stringResource(R.string.book_action_delete),
@@ -206,7 +213,6 @@ fun BookLibraryScreen(
                 reload()
             },
             onDismiss = { deleteTarget = null },
-            destructive = true,
         )
     }
 }
@@ -232,52 +238,53 @@ private fun BookJobRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = job.completedCount > 0, onClick = onOpen)
-            .padding(horizontal = LinenDimens.ScreenMargin, vertical = 14.dp),
+            .padding(vertical = 12.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = job.title,
-                style = t.title,
-                color = c.text,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = statusText,
-                style = t.monoSmall,
-                color = if (isRunning) c.primary else c.textSecondary,
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = job.title,
+                    style = t.body,
+                    color = c.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = statusText,
+                    style = t.monoSmall,
+                    color = if (isRunning) c.primaryText else c.textSecondary,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isRunning) {
+                    Pill(
+                        text = stringResource(R.string.book_action_cancel),
+                        selected = false,
+                        onClick = onCancel,
+                    )
+                } else if (job.canResume && !job.isDone) {
+                    Pill(
+                        text = stringResource(R.string.book_action_resume),
+                        selected = true,
+                        onClick = onResume,
+                    )
+                }
+                Pill(
+                    text = stringResource(R.string.book_action_delete),
+                    selected = false,
+                    onClick = onDelete,
+                )
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (isRunning) {
-                ActionButton(
-                    text = stringResource(R.string.book_action_cancel),
-                    onClick = onCancel,
-                    style = ActionStyle.Tonal,
-                )
-            } else if (job.canResume && !job.isDone) {
-                ActionButton(
-                    text = stringResource(R.string.book_action_resume),
-                    onClick = onResume,
-                    style = ActionStyle.Tonal,
-                )
-            }
-            if (job.completedCount > 0) {
-                ActionButton(
-                    text = stringResource(R.string.book_action_open),
-                    onClick = onOpen,
-                    style = ActionStyle.Tonal,
-                )
-            }
-            ActionButton(
-                text = stringResource(R.string.book_action_delete),
-                onClick = onDelete,
-                style = ActionStyle.Ghost,
+        if (isRunning && job.totalPages > 0) {
+            Spacer(Modifier.height(8.dp))
+            SerifuProgressBar(
+                progress = (job.completedCount.toFloat() / job.totalPages.toFloat()).coerceIn(0f, 1f),
             )
         }
     }

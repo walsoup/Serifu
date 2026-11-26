@@ -39,6 +39,7 @@ import app.walsoup.serifu.settings.ActiveEngine
 import app.walsoup.serifu.settings.Settings
 import app.walsoup.serifu.ui.design.ActionButton
 import app.walsoup.serifu.ui.design.ActionStyle
+import app.walsoup.serifu.ui.design.Pill
 import app.walsoup.serifu.ui.design.Serifu
 import app.walsoup.serifu.ui.design.SerifuProgressBar
 import app.walsoup.serifu.ui.design.StatusBadge
@@ -337,51 +338,40 @@ fun ActiveModelStatusCard(
         StatusCardContainer(attention = true, modifier = modifier) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.model_bergamot_missing_short),
-                    style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
-                    color = Serifu.colors.primaryText,
-                    modifier = Modifier.weight(1f),
-                )
-                StatusBadge(text = stringResource(R.string.pack_missing), warning = true)
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(
-                    R.string.model_bergamot_missing_detail,
-                    sourceName,
-                    targetLabel,
-                    variantLabel,
-                    route.sizeMb,
-                ),
-                style = Serifu.type.caption,
-                color = Serifu.colors.textSecondary,
-            )
-            if (wifiBlocked) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.wifi_required_error),
-                    style = Serifu.type.caption,
-                    color = Serifu.colors.primaryText,
-                )
-            }
-            if (showAction) {
-                Spacer(Modifier.height(12.dp))
-                if (wifiBlocked) {
-                    ActionButton(
-                        text = stringResource(R.string.download_on_mobile_data),
-                        onClick = {
-                            app.bergamotModels.startDownloadRoute(app.appScope, route, wifiOnly = false)
-                        },
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "$sourceName \u2192 $targetLabel",
+                        style = Serifu.type.body.copy(fontWeight = FontWeight.Medium),
+                        color = Serifu.colors.text,
                     )
-                } else {
-                    ActionButton(
-                        text = stringResource(R.string.model_download_now, route.sizeMb),
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (wifiBlocked) {
+                            stringResource(R.string.wifi_required_error)
+                        } else {
+                            "${stringResource(R.string.engine_tag_bergamot)} \u00B7 $variantLabel \u00B7 ${route.sizeMb} MB"
+                        },
+                        style = Serifu.type.caption,
+                        color = if (wifiBlocked) Serifu.colors.primaryText else Serifu.colors.textSecondary,
+                    )
+                }
+                if (showAction) {
+                    Pill(
+                        text = if (wifiBlocked) {
+                            stringResource(R.string.download_on_mobile_data)
+                        } else {
+                            stringResource(R.string.download)
+                        },
+                        selected = true,
                         onClick = {
-                            app.bergamotModels.startDownloadRoute(app.appScope, route, settings.wifiOnlyDownloads)
+                            app.bergamotModels.startDownloadRoute(
+                                app.appScope,
+                                route,
+                                wifiOnly = !wifiBlocked && settings.wifiOnlyDownloads,
+                            )
                         },
                     )
                 }
@@ -441,52 +431,39 @@ fun ActiveModelStatusCard(
         StatusCardContainer(attention = true, modifier = modifier) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.pack_missing),
-                    style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
-                    color = Serifu.colors.primaryText,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.model_status_needed_detail, sourceName, targetLabel, totalMb),
-                style = Serifu.type.caption,
-                color = Serifu.colors.textSecondary,
-            )
-            if (wifiBlocked) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.wifi_required_error),
-                    style = Serifu.type.caption,
-                    color = Serifu.colors.primaryText,
-                )
-            }
-            if (showAction) {
-                Spacer(Modifier.height(12.dp))
-                if (wifiBlocked) {
-                    ActionButton(
-                        text = stringResource(R.string.download_on_mobile_data),
-                        onClick = {
-                            LanguageModelManager.startDownload(
-                                app.appScope,
-                                missingMlKitCodes.toSet(),
-                                wifiOnly = false,
-                                context = context,
-                            )
-                        },
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "$sourceName \u2192 $targetLabel",
+                        style = Serifu.type.body.copy(fontWeight = FontWeight.Medium),
+                        color = Serifu.colors.text,
                     )
-                } else {
-                    ActionButton(
-                        text = stringResource(R.string.model_download_now, totalMb),
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (wifiBlocked) {
+                            stringResource(R.string.wifi_required_error)
+                        } else {
+                            "${stringResource(R.string.engine_tag_mlkit)} \u00B7 $totalMb MB"
+                        },
+                        style = Serifu.type.caption,
+                        color = if (wifiBlocked) Serifu.colors.primaryText else Serifu.colors.textSecondary,
+                    )
+                }
+                if (showAction) {
+                    Pill(
+                        text = if (wifiBlocked) {
+                            stringResource(R.string.download_on_mobile_data)
+                        } else {
+                            stringResource(R.string.download)
+                        },
+                        selected = true,
                         onClick = {
                             LanguageModelManager.startDownload(
                                 app.appScope,
                                 missingMlKitCodes.toSet(),
-                                wifiOnly = settings.wifiOnlyDownloads,
+                                wifiOnly = !wifiBlocked && settings.wifiOnlyDownloads,
                                 context = context,
                             )
                         },
@@ -606,8 +583,8 @@ private fun StatusCardContainer(
             .fillMaxWidth()
             .clip(shape)
             .background(if (attention) c.surfaceAlt else c.surface)
-            .border(1.5.dp, if (attention) c.primary else c.hairline, shape)
-            .padding(16.dp),
+            .border(1.dp, c.hairline, shape)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         content()
     }
