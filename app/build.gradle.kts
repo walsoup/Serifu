@@ -88,6 +88,9 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+        resources {
+            excludes += setOf("win/**", "darwin/**", "linux/**", "freebsd/**", "aix/**")
+        }
     }
 
     compileOptions {
@@ -210,8 +213,9 @@ dependencies {
     implementation(libs.mlkit.ocr.ko)
     implementation(libs.mlkit.ocr.latin)
     implementation(libs.mlkit.translate)
-    implementation(libs.zstd.jni)
+    implementation("com.github.luben:zstd-jni:${libs.versions.zstdJni.get()}@aar")
 
+    testImplementation(libs.zstd.jni)
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.robolectric)

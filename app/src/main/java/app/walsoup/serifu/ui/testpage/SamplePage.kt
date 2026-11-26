@@ -45,15 +45,16 @@ enum class MangaViewMode {
     STICK_SAMPLE,
 }
 
-const val BLACK_JACK_PAGE_COUNT = 209
-
-val BLACK_JACK_PAGES: List<String> = (1..BLACK_JACK_PAGE_COUNT).map {
-    "manga/blackjack/page_${String.format("%03d", it)}.webp"
-}
+val BLACK_JACK_PAGES: List<String> = listOf(
+    "manga/blackjack/page_005.webp",
+    "manga/blackjack/page_006.webp",
+    "manga/blackjack/page_007.webp",
+    "manga/blackjack/page_008.webp",
+)
 
 /**
- * Full vertical scrolling reader for 'Say Hello to Black Jack' (ブラックジャックによろしく)
- * by Shuho Sato (佐藤秀峰), 209 pages, released royalty-free for secondary use.
+ * Sample vertical scrolling reader for 'Say Hello to Black Jack' (ブラックジャックによろしく)
+ * by Shuho Sato (佐藤秀峰), 4 sample pages, released royalty-free for secondary use.
  */
 @Composable
 fun MangaReader(

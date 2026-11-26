@@ -20,7 +20,8 @@ androidxJunit = "1.3.0"
 androidxTestCore = "1.6.1"
 espresso = "3.7.0"
 uiautomator = "2.4.0"
-mlkitOcr = "16.0.1"
+mlkitOcrPlayServices = "19.0.1"
+mlkitOcrPlayServicesLang = "16.0.1"
 mlkitTranslate = "17.0.3"
 zstdJni = "1.5.6-9"
 [libraries]
@@ -56,10 +57,10 @@ androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "a
 androidx-test-core = { group = "androidx.test", name = "core", version.ref = "androidxTestCore" }
 espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }
 uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
-mlkit-ocr-ja = { group = "com.google.mlkit", name = "text-recognition-japanese", version.ref = "mlkitOcr" }
-mlkit-ocr-zh = { group = "com.google.mlkit", name = "text-recognition-chinese", version.ref = "mlkitOcr" }
-mlkit-ocr-ko = { group = "com.google.mlkit", name = "text-recognition-korean", version.ref = "mlkitOcr" }
-mlkit-ocr-latin = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitOcr" }
+mlkit-ocr-ja = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-japanese", version.ref = "mlkitOcrPlayServicesLang" }
+mlkit-ocr-zh = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-chinese", version.ref = "mlkitOcrPlayServicesLang" }
+mlkit-ocr-ko = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-korean", version.ref = "mlkitOcrPlayServicesLang" }
+mlkit-ocr-latin = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition", version.ref = "mlkitOcrPlayServices" }
 mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
 zstd-jni = { group = "com.github.luben", name = "zstd-jni", version.ref = "zstdJni" }
 [plugins]
