@@ -19,9 +19,10 @@ android {
         if (!skipNative) {
             externalNativeBuild {
                 cmake {
-                    cppFlags += listOf("-std=c++17", "-O3", "-fvisibility=hidden")
+                    cFlags += listOf("-ffunction-sections", "-fdata-sections")
+                    cppFlags += listOf("-std=c++17", "-O3", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections")
                     arguments += listOf(
-                        "-DANDROID_STL=c++_shared",
+                        "-DANDROID_STL=c++_static",
                         "-DUSE_WASM_COMPATIBLE_SOURCES=OFF",
                         "-DUSE_WASM_COMPATIBLE_SOURCE=OFF",
                         "-DCOMPILE_WASM=OFF",
