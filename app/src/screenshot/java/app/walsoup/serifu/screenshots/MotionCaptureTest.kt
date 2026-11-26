@@ -282,7 +282,8 @@ private val NoopPillHost = object : PillHost {
     override fun geometry() = ScreenGeometry(1080, 1920, 0, 0)
     override fun onTap() = Unit
     override fun onOutside() = Unit
-    override fun onLongPress() = Unit
+    override fun onDoubleTap() = Unit
+    override fun onHold(held: Boolean) = Unit
     override fun onDocked(side: PillSide, yFraction: Float) = Unit
     override fun hapticsEnabled() = false
 }

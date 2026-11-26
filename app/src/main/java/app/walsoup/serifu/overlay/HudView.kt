@@ -87,7 +87,7 @@ class HudView(context: Context) : LinearLayout(context) {
         strokeWidth = dpF(1f)
     }
     private val panel = RectF()
-    private val corner = dpF(14f)
+    private val corner = dpF(12f)
     private var host: HudHost? = null
     var tailTowardEnd = false
     private val dismissRunnable = Runnable { host?.onDismiss() }
@@ -119,7 +119,7 @@ class HudView(context: Context) : LinearLayout(context) {
         }
         val langRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
-            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(Tuning.HUD_ROW_HEIGHT_DP))
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(48))
             SourceLanguage.entries.forEach { language ->
                 val view = segment(language.nativeName, language == model.source, letterSpace = false, minWidthPx = dp(56)) {
                     host?.onSource(language)
@@ -134,13 +134,13 @@ class HudView(context: Context) : LinearLayout(context) {
         }
         langScroll.addView(langRow)
         addView(langScroll)
-        addView(spacer(gap))
+        addView(divider(gap))
         addView(row(gap).apply {
             addView(segment("AUTO", model.mode == TriggerMode.AUTO, letterSpace = true) { host?.onMode(TriggerMode.AUTO) })
             addView(segment("MANUAL", model.mode == TriggerMode.MANUAL, letterSpace = true) { host?.onMode(TriggerMode.MANUAL) })
             addView(segment("OFF", model.mode == TriggerMode.OFF, letterSpace = true) { host?.onMode(TriggerMode.OFF) })
         })
-        addView(spacer(gap))
+        addView(divider(gap))
         addView(row(gap).apply {
             addView(segment(if (model.paused) "Resume" else "Pause", selected = model.paused, letterSpace = false) {
                 host?.onPauseToggle()
@@ -213,7 +213,7 @@ class HudView(context: Context) : LinearLayout(context) {
     }
 
     private fun applyPadding() {
-        val pad = dp(12)
+        val pad = dp(16)
         setPadding(pad, pad, pad, pad)
     }
 
@@ -221,8 +221,19 @@ class HudView(context: Context) : LinearLayout(context) {
         orientation = HORIZONTAL
         showDividers = SHOW_DIVIDER_MIDDLE
         dividerPadding = 0
-        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(Tuning.HUD_ROW_HEIGHT_DP))
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(48))
         this.tag = gap
+    }
+
+    private fun divider(gap: Int): LinearLayout = LinearLayout(context).apply {
+        orientation = VERTICAL
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        addView(spacer(gap))
+        addView(View(context).apply {
+            setBackgroundColor(colors.hairline)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(1))
+        })
+        addView(spacer(gap))
     }
 
     private fun spacer(gap: Int): View = View(context).apply {
