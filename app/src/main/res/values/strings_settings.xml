@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="engine_tag_mlkit">ML Kit</string>
+    <string name="engine_tag_bergamot">Bergamot</string>
+    <string name="packs_mlkit_header">ML Kit · %1$d MB</string>
+    <string name="packs_mlkit_desc">Fast on-device language packs.</string>
+    <string name="packs_bergamot_header">Bergamot · %1$d MB</string>
+    <string name="packs_bergamot_desc">Offline neural models for higher quality.</string>
+    <string name="pack_downloading_engine">%1$s — downloading</string>
+    <string name="pack_error_engine">%1$s — %2$s</string>
+    <string name="model_status_downloading_engine">%1$s · %2$s — downloading</string>
+    <string name="model_status_error_engine">%1$s · %2$s — %3$s</string>
+</resources>
