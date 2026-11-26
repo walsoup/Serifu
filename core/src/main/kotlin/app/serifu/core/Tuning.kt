@@ -30,6 +30,10 @@ object Tuning {
     const val FINGERPRINT_COLS = 32
     const val FINGERPRINT_ROWS = 56
     const val SAME_PAGE_MAD = 2.0f
+    /** Localized cell luma delta that indicates moved/changed content on sparse pages. */
+    const val SAME_PAGE_CELL_DIFF_THRESHOLD = 16
+    /** Max unmasked cells allowed to exceed [SAME_PAGE_CELL_DIFF_THRESHOLD] for a cache hit. */
+    const val SAME_PAGE_MAX_CHANGED_CELLS = 8
     const val STATUS_BAR_MASK_FRACTION = 0.04f
     const val NAV_BAR_MASK_FRACTION = 0.05f
     const val PAGE_CACHE_SIZE = 12
@@ -42,6 +46,12 @@ object Tuning {
     const val SCROLL_FINE_SCALE = LUMA_PYRAMID_TINY / LUMA_PYRAMID_QUARTER
     const val SCROLL_ACCEPT_MAD = 3.0f
     const val SCROLL_MIN_OVERLAP_FRACTION = 0.5f
+    /** Minimum mean absolute deviation from overlap mean luma to trust a scroll offset. */
+    const val SCROLL_MIN_TEXTURE_MAD = 4.0f
+    /** Far-away coarse offsets must be at least this much worse than the best offset. */
+    const val SCROLL_DISTINCT_RATIO = 1.5f
+    const val SCROLL_DISTINCT_DELTA = 2.0f
+    const val SCROLL_DISTINCT_MIN_SEP_ROWS = 4
     const val SCROLL_DX_SEARCH_COLS = 4
     const val SHIFT_PREVIEW_ONSCREEN_FRACTION = 0.85f
 
@@ -55,6 +65,12 @@ object Tuning {
     const val VERTICAL_RETILE_GAP_FRACTION = 0.02f
     const val VERTICAL_RETILE_CELL_SPACING = 0.25f
     const val VERTICAL_RETILE_CONFIDENCE_GAIN = 0.1f
+    /** Minimum luma contrast from background to count a pixel as glyph ink during retiling. */
+    const val VERTICAL_RETILE_INK_DELTA = 64
+    /** Quiet margin around retiled strips so ML Kit does not clip edge glyphs. */
+    const val VERTICAL_RETILE_STRIP_PAD_FACTOR = 0.35f
+    /** Upscale small vertical strips to at least this height before re-OCR. */
+    const val VERTICAL_RETILE_MIN_STRIP_HEIGHT_PX = 48
 
     const val SIZE_COMPAT_RATIO = 1.8f
     const val VERTICAL_GAP_X_FACTOR = 1.85f

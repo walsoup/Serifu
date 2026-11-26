@@ -71,12 +71,20 @@ class TranslationCoordinator(
     private val events = Channel<Event>(Channel.UNLIMITED)
     private val frames = HashMap<Long, CapturedFrame>()
     private val pages = LinkedHashMap<Long, RenderPage>()
+    private class PrevPageSnapshot(
+        val tiny: LumaImage,
+        val quarter: LumaImage,
+        val captureMs: Long,
+        val page: RenderPage,
+        val sourceLanguage: SourceLanguage,
+        val targetLanguage: String,
+        val engineId: EngineId,
+    )
+
     private val pageCache = PageCache<RenderPage>()
-    private var prevTiny: LumaImage? = null
-    private var prevQuarter: LumaImage? = null
-    private var prevCaptureMs: Long = 0
+    @Volatile
+    private var prevSnapshot: PrevPageSnapshot? = null
     private var prevReaderPkg: String? = null
-    private var lastShownPage: RenderPage? = null
     private var previousLines: List<String> = emptyList()
     private var nextFrameId = 1L
     private var nextPageId = 1L
@@ -93,6 +101,7 @@ class TranslationCoordinator(
     private var screenOn = true
     private var paused = false
     private var secureHintShown = false
+    private var ocrUnavailableHintShown = false
 
     @Volatile
     private var pipelineStageRes: Int? = null
@@ -148,6 +157,7 @@ class TranslationCoordinator(
             signaled = true
         }
         if (previous.sourceLanguage != value.sourceLanguage || previous.targetLanguage != value.targetLanguage) {
+            prevSnapshot = null
             send(Event.LanguageChanged)
             signaled = true
         }
@@ -155,6 +165,7 @@ class TranslationCoordinator(
             previous.onDeviceEngine != value.onDeviceEngine ||
             previous.bergamotVariant != value.bergamotVariant
         ) {
+            prevSnapshot = null
             send(Event.EngineChanged)
             signaled = true
         }
@@ -319,9 +330,7 @@ class TranslationCoordinator(
             Effect.ClearPageCache -> {
                 synchronized(pages) { pages.clear() }
                 pageCache.clear()
-                prevTiny = null
-                prevQuarter = null
-                lastShownPage = null
+                prevSnapshot = null
                 previousLines = emptyList()
                 shownTexts = emptyList()
                 overlays.canvas.clearPage()
@@ -391,8 +400,7 @@ class TranslationCoordinator(
                 val readerPkg = presence().foregroundPackage
                 if (readerPkg != prevReaderPkg) {
                     pageCache.clear()
-                    prevTiny = null
-                    prevQuarter = null
+                    prevSnapshot = null
                     prevReaderPkg = readerPkg
                 }
                 var cacheResult = "miss"
@@ -431,47 +439,49 @@ class TranslationCoordinator(
                     publishTimings(snapshot)
                     overlays.canvas.updateTimings(snapshot)
                     Log.d(TAG, "cache=exact total=${snapshot.totalMs}ms")
-                    snapshotPrev(frame)
+                    snapshotPrev(frame, exact, settings.sourceLanguage, settings.targetLanguage, engineId)
                     send(Event.PageReady(generation, rememberPage(exact)))
                     return
                 }
                 if (!recaptured && presence().reader) {
-                    val prevT = prevTiny
-                    val prevQ = prevQuarter
-                    if (prevT != null && prevQ != null &&
-                        clock() - prevCaptureMs < Tuning.SCROLL_REUSE_WINDOW_MS
+                    val snap = prevSnapshot
+                    if (snap != null &&
+                        clock() - snap.captureMs < Tuning.SCROLL_REUSE_WINDOW_MS &&
+                        snap.sourceLanguage == settings.sourceLanguage &&
+                        snap.targetLanguage == settings.targetLanguage &&
+                        snap.engineId == engineId &&
+                        snap.page.frameW == frameW &&
+                        snap.page.frameH == frameH &&
+                        snap.page.rotation == frame.rotation
                     ) {
                         val estimate = ScrollEstimator.estimate(
-                            prevT, frame.luma.tiny, prevQ, frame.luma.quarter,
+                            snap.tiny, frame.luma.tiny, snap.quarter, frame.luma.quarter,
                             frameH, topInset, bottomInset,
                         )
                         if (estimate != null && generation == state.generation) {
-                            val base = lastShownPage
-                            if (base != null) {
-                                val screenDyPx = -estimate.dyPx
-                                val preview = shiftPage(base, screenDyPx, frameW, frameH)
-                                if (preview != null) {
-                                    cacheResult = "shift dy=${estimate.dyPx}"
-                                    val shiftSnapshot = updateTimings {
-                                        it.copy(
-                                            captureMs = frame.captureMs,
-                                            convertMs = frame.convertMs,
-                                            fingerprintMs = fingerprintMs,
-                                            ocrMs = 0,
-                                            clusterMs = 0,
-                                            translateMlKitMs = 0,
-                                            translateBergamotMs = 0,
-                                            translateGemmaMs = 0,
-                                            layoutMs = 0,
-                                            totalMs = (clock() - started).coerceAtLeast(0),
-                                            cacheResult = cacheResult,
-                                            selfDiscarded = selfDiscarded,
-                                        )
-                                    }
-                                    publishTimings(shiftSnapshot)
-                                    overlays.canvas.updateTimings(shiftSnapshot)
-                                    send(Event.PageReady(generation, rememberPage(preview)))
+                            val screenDyPx = -estimate.dyPx
+                            val preview = shiftPage(snap.page, screenDyPx, frameW, frameH)
+                            if (preview != null) {
+                                cacheResult = "shift dy=${estimate.dyPx}"
+                                val shiftSnapshot = updateTimings {
+                                    it.copy(
+                                        captureMs = frame.captureMs,
+                                        convertMs = frame.convertMs,
+                                        fingerprintMs = fingerprintMs,
+                                        ocrMs = 0,
+                                        clusterMs = 0,
+                                        translateMlKitMs = 0,
+                                        translateBergamotMs = 0,
+                                        translateGemmaMs = 0,
+                                        layoutMs = 0,
+                                        totalMs = (clock() - started).coerceAtLeast(0),
+                                        cacheResult = cacheResult,
+                                        selfDiscarded = selfDiscarded,
+                                    )
                                 }
+                                publishTimings(shiftSnapshot)
+                                overlays.canvas.updateTimings(shiftSnapshot)
+                                send(Event.PageReady(generation, rememberPage(preview)))
                             }
                         }
                     }
@@ -481,7 +491,20 @@ class TranslationCoordinator(
                     ocr.recognize(frame.bitmap, settings.sourceLanguage)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    if (isMlKitUnavailable(t)) {
+                        Log.w(TAG, "OCR model unavailable (downloading)", t)
+                        if (!ocrUnavailableHintShown && generation == state.generation) {
+                            ocrUnavailableHintShown = true
+                            val message = context.getString(R.string.ocr_model_downloading_tooltip)
+                            withContext(Dispatchers.Main) {
+                                overlays.showTooltip(message)
+                                overlays.setHudStatus(message)
+                            }
+                        }
+                        send(Event.PageEmpty(generation))
+                        return
+                    }
                     send(Event.CaptureFailed(generation, CaptureFailure.OTHER))
                     return
                 }
@@ -574,6 +597,7 @@ class TranslationCoordinator(
                         "translateAi=${letterSnapshot.translateGemmaMs}ms total=${letterSnapshot.totalMs}ms cache=$cacheResult engine=${lettered.engine}",
                 )
                 if (page == null) {
+                    prevSnapshot = null
                     send(Event.PageEmpty(generation))
                 } else {
                     val variant = if (lettered.engine == EngineId.BERGAMOT) settings.bergamotVariant.name else null
@@ -586,7 +610,7 @@ class TranslationCoordinator(
                         variant,
                         page,
                     )
-                    snapshotPrev(frame)
+                    snapshotPrev(frame, page, settings.sourceLanguage, settings.targetLanguage, lettered.engine)
                     send(Event.PageReady(generation, rememberPage(page)))
 
                     if (settings.quality == app.serifu.core.model.QualityMode.BEST_PROGRESSIVE &&
@@ -618,7 +642,6 @@ class TranslationCoordinator(
             // last-shown bookkeeping but do not animate a stale page in.
             val page = synchronized(pages) { pages[pageId] }
             if (page != null) {
-                lastShownPage = page
                 shownTexts = page.bubbles.map { it.layout.text.toString() }
                 previousLines = page.sourceLines.take(Tuning.PREVIOUS_PAGE_CONTEXT_LINES)
             }
@@ -708,7 +731,6 @@ class TranslationCoordinator(
 
     private fun showCurrent(pageId: Long, crossfade: Boolean = false) {
         val page = synchronized(pages) { pages[pageId] } ?: return
-        lastShownPage = page
         shownTexts = page.bubbles.map { it.layout.text.toString() }
         previousLines = page.sourceLines.take(Tuning.PREVIOUS_PAGE_CONTEXT_LINES)
         overlays.canvas.updateTimings(timings)
@@ -776,22 +798,48 @@ class TranslationCoordinator(
         id
     }
 
-    private fun snapshotPrev(frame: CapturedFrame) {
-        prevTiny = LumaImage(
-            frame.luma.tiny.width,
-            frame.luma.tiny.height,
-            frame.luma.tiny.bytes.copyOf(),
+    private fun snapshotPrev(
+        frame: CapturedFrame,
+        page: RenderPage,
+        sourceLanguage: SourceLanguage,
+        targetLanguage: String,
+        engineId: EngineId,
+    ) {
+        prevSnapshot = PrevPageSnapshot(
+            tiny = LumaImage(
+                frame.luma.tiny.width,
+                frame.luma.tiny.height,
+                frame.luma.tiny.bytes.copyOf(),
+            ),
+            quarter = LumaImage(
+                frame.luma.quarter.width,
+                frame.luma.quarter.height,
+                frame.luma.quarter.bytes.copyOf(),
+            ),
+            captureMs = clock(),
+            page = page,
+            sourceLanguage = sourceLanguage,
+            targetLanguage = targetLanguage,
+            engineId = engineId,
         )
-        prevQuarter = LumaImage(
-            frame.luma.quarter.width,
-            frame.luma.quarter.height,
-            frame.luma.quarter.bytes.copyOf(),
-        )
-        prevCaptureMs = clock()
+    }
+
+    private fun isMlKitUnavailable(t: Throwable): Boolean {
+        var cur: Throwable? = t
+        while (cur != null) {
+            if (cur is com.google.mlkit.common.MlKitException &&
+                cur.errorCode == com.google.mlkit.common.MlKitException.UNAVAILABLE
+            ) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
     }
 
     /** Shift preview (plan.md 9.3): glue the previous lettering to the scrolled page. */
     private fun shiftPage(prev: RenderPage, dyPx: Int, frameW: Int, frameH: Int): RenderPage? {
+        if (prev.frameW != frameW || prev.frameH != frameH) return null
         if (dyPx == 0) return prev
         val screen = android.graphics.RectF(0f, 0f, frameW.toFloat(), frameH.toFloat())
         val shifted = ArrayList<RenderBubble>(prev.bubbles.size)
