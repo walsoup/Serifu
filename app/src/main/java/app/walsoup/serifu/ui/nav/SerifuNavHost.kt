@@ -1,15 +1,18 @@
 package app.walsoup.serifu.ui.nav
 
 import androidx.activity.ComponentActivity
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -92,32 +95,34 @@ fun SerifuNavHost(
             android.util.Log.w("SerifuNav", "Rejected navigation route", e)
         }
     }
+    val emphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+    val emphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
     NavHost(
         navController = nav,
         startDestination = Routes.start(onboardingDone),
         enterTransition = {
-            slideIntoContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                animationSpec = tween(250, easing = FastOutSlowInEasing),
-            ) + fadeIn(animationSpec = tween(200))
+            slideInHorizontally(
+                animationSpec = tween(300, easing = emphasizedDecelerate),
+                initialOffsetX = { it / 10 },
+            ) + fadeIn(animationSpec = tween(210, delayMillis = 90))
         },
         exitTransition = {
-            slideOutOfContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-            ) + fadeOut(animationSpec = tween(180))
+            slideOutHorizontally(
+                animationSpec = tween(300, easing = emphasizedAccelerate),
+                targetOffsetX = { -it / 10 },
+            ) + fadeOut(animationSpec = tween(90))
         },
         popEnterTransition = {
-            slideIntoContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.End,
-                animationSpec = tween(250, easing = FastOutSlowInEasing),
-            ) + fadeIn(animationSpec = tween(200))
+            slideInHorizontally(
+                animationSpec = tween(300, easing = emphasizedDecelerate),
+                initialOffsetX = { -it / 10 },
+            ) + fadeIn(animationSpec = tween(210, delayMillis = 90))
         },
         popExitTransition = {
-            slideOutOfContainer(
-                towards = AnimatedContentTransitionScope.SlideDirection.End,
-                animationSpec = tween(220, easing = FastOutSlowInEasing),
-            ) + fadeOut(animationSpec = tween(180))
+            slideOutHorizontally(
+                animationSpec = tween(300, easing = emphasizedAccelerate),
+                targetOffsetX = { it / 10 },
+            ) + fadeOut(animationSpec = tween(90))
         },
     ) {
         composable(Routes.Home) {
@@ -131,7 +136,7 @@ fun SerifuNavHost(
                 step = entry.arguments?.getInt("step") ?: 1,
                 viewModel = viewModel,
                 onStep = { step -> nav.navigate(Routes.onboarding(step)) },
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popSafely() },
                 onHome = {
                     nav.navigate(Routes.Home) {
                         popUpTo(nav.graph.id) { inclusive = true }
@@ -142,21 +147,27 @@ fun SerifuNavHost(
         composable(Routes.Languages) {
             LanguagesScreen(
                 viewModel = viewModel,
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popSafely() },
                 onOpenEngine = { nav.navigate(Routes.Engine) },
             )
         }
-        composable(Routes.Readers) { ReadersScreen(viewModel) { nav.popBackStack() } }
-        composable(Routes.Lettering) { LetteringScreen(viewModel) { nav.popBackStack() } }
-        composable(Routes.Behaviour) { BehaviourScreen(viewModel) { nav.popBackStack() } }
+        composable(Routes.Readers) { ReadersScreen(viewModel) { nav.popSafely() } }
+        composable(Routes.Lettering) { LetteringScreen(viewModel) { nav.popSafely() } }
+        composable(Routes.Behaviour) { BehaviourScreen(viewModel) { nav.popSafely() } }
         composable(Routes.Engine) {
             EngineScreen(
                 viewModel = viewModel,
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popSafely() },
                 onOpenLanguages = { nav.navigate(Routes.Languages) },
             )
         }
-        composable(Routes.Debug) { DebugScreen(viewModel) { nav.popBackStack() } }
-        composable(Routes.About) { AboutScreen { nav.popBackStack() } }
+        composable(Routes.Debug) { DebugScreen(viewModel) { nav.popSafely() } }
+        composable(Routes.About) { AboutScreen { nav.popSafely() } }
+    }
+}
+
+private fun NavController.popSafely() {
+    if (currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) {
+        popBackStack()
     }
 }
