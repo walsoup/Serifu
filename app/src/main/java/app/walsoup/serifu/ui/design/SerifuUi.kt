@@ -198,7 +198,7 @@ fun BrandLockup(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .padding(start = 10.dp)
                 .size(32.dp)
-                .clip(RoundedCornerShape(8.dp)),
+                .clip(RoundedCornerShape(7.dp)),
         )
     }
 }
