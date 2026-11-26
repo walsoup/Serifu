@@ -49,7 +49,11 @@ object SpeechBubbleClusterer {
             config.pill,
         )
         if (kept.isEmpty()) return emptyList()
-        val furigana = FuriganaFilter.filter(kept)
+        val furigana = if (config.source == SourceLanguage.JA) {
+            FuriganaFilter.filter(kept)
+        } else {
+            FuriganaFilter.Result(kept, emptyList())
+        }
         val unionFind = UnionFind(furigana.kept.size)
         for (left in furigana.kept.indices) {
             for (right in left + 1 until furigana.kept.size) {
@@ -77,7 +81,11 @@ object SpeechBubbleClusterer {
             config.pill,
         )
         if (kept.isEmpty()) return ClusterOutcome(emptyList(), emptyList(), emptyList())
-        val furigana = FuriganaFilter.filter(kept)
+        val furigana = if (config.source == SourceLanguage.JA) {
+            FuriganaFilter.filter(kept)
+        } else {
+            FuriganaFilter.Result(kept, emptyList())
+        }
         val members = furigana.kept
         val unionFind = UnionFind(members.size)
         val walls = ArrayList<Pair<IntRect, IntRect>>()
