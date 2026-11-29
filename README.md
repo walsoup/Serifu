@@ -10,7 +10,7 @@ Serifu translates manga, manhua, and manhwa on an Android phone. It screenshots 
 - On-device translation with ML Kit or Mozilla Bergamot (Lite/Full models), or an optional OpenAI-compatible cloud backend
 - One-time language pack download (ML Kit ~30 MB per language; Bergamot ~20–55 MB per pair)
 
-This tree is version 0.7.0-alpha.3, with `applicationId` `app.walsoup.serifu` and `minSdk` 30.
+This tree is version 1.0.0, with `applicationId` `app.walsoup.serifu` and `minSdk` 30.
 
 ## Download
 
@@ -48,7 +48,7 @@ The rest of the settings sit on the home screen, under the trigger.
 
 <img src="docs/engine.png" width="360" alt="Engine settings, on-device or API">
 
-<img src="docs/about.png" width="360" alt="About, version 0.6.6-beta, with the app icon beside the name">
+<img src="docs/about.png" width="360" alt="About, with the app icon beside the name">
 
 ## First launch
 
@@ -59,7 +59,7 @@ The rest of the settings sit on the home screen, under the trigger.
 
 The service is what takes the screenshot. While it is off, the bottom button opens accessibility settings. With it on, the button reads a sample page instead.
 
-Over a chosen reader, a pill sits on the screen edge. A tap translates the current page; a double-tap opens a floating HUD to swap languages, change trigger modes, or pause.
+Over a chosen reader, a pill sits on the screen edge. A tap translates the current page; touch and hold opens a floating HUD to swap languages, change trigger modes, or pause.
 
 <p align="center">
   <img src="docs/hud.png" width="340" alt="Floating HUD overlay with language strip and controls">
@@ -118,4 +118,4 @@ Serifu's own code is source-available under the PolyForm Noncommercial License 1
 
 ## Status
 
-Serifu is still in early development, tested on real devices. OCR and lettering may still change between releases. If you find a bug or have feedback, please [open an issue](https://github.com/walsoup/Serifu/issues).
+Serifu is tested on real devices. OCR and lettering may still improve between releases. If you find a bug or have feedback, please [open an issue](https://github.com/walsoup/Serifu/issues).

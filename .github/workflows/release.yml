@@ -148,7 +148,7 @@ jobs:
 
           One-time language pack download: ML Kit ~30 MB per language; Bergamot ~20–55 MB per pair.
 
-          Preview / Beta: OCR and lettering may still change between releases. If you installed an earlier build, Android may refuse to install over it because signatures differ; uninstalling the old build resolves this.
+          If you installed an earlier build, Android may refuse to install over it because signatures differ; uninstalling the old build resolves this.
           NOTES
 
           PRERELEASE_FLAG=""

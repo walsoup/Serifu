@@ -22,7 +22,7 @@
     <string name="turn_on_overlay">Turn on overlay</string>
     <string name="turn_off_overlay">Turn off overlay</string>
     <string name="home_hint">Finish setup, then allow Serifu under Accessibility. The pill shows up on the edge of your reader.</string>
-    <string name="home_active_hint">Open your reader app — the Serifu pill sits at the screen edge. Tap it to letter the page, double-tap for options.</string>
+    <string name="home_active_hint">Open your reader app — the Serifu pill sits at the screen edge. Tap it to letter the page, touch and hold for options.</string>
     <string name="home_off_hint">Tap Turn on below to activate the translation overlay.</string>
     <string name="home_footer">On-device OCR · Zero cloud calls by default · API engine optional</string>
     <string name="engine_mlkit">On-Device ML Kit</string>
@@ -167,8 +167,8 @@
     <string name="timings">Timings</string>
     <string name="window_state">Window state</string>
     <string name="dynamic_color_subtitle">Follow the wallpaper accent on buttons</string>
-    <string name="pill_content_description">Serifu, %1$s, %2$s. Tap to translate now, double-tap for options.</string>
-    <string name="pill_content_description_phase">Serifu, %1$s, %2$s, %3$s. Tap to translate now, double-tap for options.</string>
+    <string name="pill_content_description">Serifu, %1$s, %2$s. Tap to translate now, touch and hold for options.</string>
+    <string name="pill_content_description_phase">Serifu, %1$s, %2$s, %3$s. Tap to translate now, touch and hold for options.</string>
     <string name="phase_capturing">Capturing</string>
     <string name="phase_recognising">Recognising text</string>
     <string name="phase_translating">Translating</string>
@@ -410,7 +410,7 @@
     <string name="onboarding_pill_body">It sits on the edge of the page while you read. Three gestures cover it.</string>
     <string name="onboarding_pill_tap">Tap</string>
     <string name="onboarding_pill_tap_body">Translate this page.</string>
-    <string name="onboarding_pill_hold">Double-tap</string>
+    <string name="onboarding_pill_hold">Touch and hold</string>
     <string name="onboarding_pill_hold_body">Open options.</string>
     <string name="onboarding_pill_drag">Drag</string>
     <string name="onboarding_pill_drag_body">Move the pill out of the way.</string>
