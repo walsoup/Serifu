@@ -137,10 +137,11 @@ class FloatingControlPillView(context: Context) : View(context) {
         for (event in events) {
             when (event) {
                 PillGestureEvent.Tap -> host?.onTap()
-                PillGestureEvent.DoubleTap -> host?.onDoubleTap()
+                // Double-tap is reserved and does nothing; touch-and-hold opens the HUD.
+                PillGestureEvent.DoubleTap -> Unit
                 PillGestureEvent.HoldStart -> {
                     haptic(Haptic.LONG_PRESS)
-                    host?.onHold(true)
+                    host?.onDoubleTap()
                 }
                 PillGestureEvent.HoldEnd -> host?.onHold(false)
                 is PillGestureEvent.DragStart -> {

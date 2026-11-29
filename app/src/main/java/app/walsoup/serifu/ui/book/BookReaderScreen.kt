@@ -64,6 +64,8 @@ fun BookReaderScreen(
     val job = remember(bookId) { store.load(bookId) }
     val showOriginal = remember { mutableStateMapOf<Int, Boolean>() }
     var snackbarMessage by remember { mutableStateOf<String?>(null) }
+    val exportDone = stringResource(R.string.book_export_done)
+    val galleryDoneFmt = stringResource(R.string.book_gallery_done)
 
     val exportCbzLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.comicbook+zip"),
@@ -72,7 +74,7 @@ fun BookReaderScreen(
         scope.launch {
             val ok = withContext(Dispatchers.IO) { BookExporter.exportCbz(context, job, store, uri) }
             if (ok) {
-                snackbarMessage = context.getString(R.string.book_export_done)
+                snackbarMessage = exportDone
             }
         }
     }
@@ -109,7 +111,7 @@ fun BookReaderScreen(
                                 val count = withContext(Dispatchers.IO) {
                                     BookExporter.saveToGallery(context, job, store)
                                 }
-                                snackbarMessage = context.getString(R.string.book_gallery_done, count)
+                                snackbarMessage = galleryDoneFmt.format(count)
                             }
                         },
                         style = ActionStyle.Tonal,
