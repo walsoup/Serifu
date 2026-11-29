@@ -70,6 +70,8 @@ import app.walsoup.serifu.ui.design.targetName
 import app.walsoup.serifu.ui.nav.Routes
 import app.walsoup.serifu.ui.testpage.TestPageActivity
 import app.walsoup.serifu.ui.versionName
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Home answers three questions in order: is it working, what is it translating,
@@ -103,7 +105,7 @@ fun HomeScreen(
 
     LaunchedEffect(Unit) {
         LanguageModelManager.refreshDownloaded()
-        app?.bergamotModels?.refreshInstalled()
+        withContext(Dispatchers.IO) { app?.bergamotModels?.refreshInstalled() }
     }
 
     val neededCodes = remember(settings.sourceLanguage, settings.targetLanguage) {
