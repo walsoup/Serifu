@@ -90,7 +90,9 @@ import app.walsoup.serifu.ml.DownloadError
 import app.walsoup.serifu.ui.components.label
 import app.walsoup.serifu.ml.LanguageModelManager
 import app.walsoup.serifu.ml.LanguagePack
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import app.walsoup.serifu.overlay.SerifuFonts
 import app.walsoup.serifu.settings.ActiveEngine
 import app.walsoup.serifu.settings.KnownReaders
@@ -160,7 +162,7 @@ fun LanguagesScreen(
 
     LaunchedEffect(Unit) {
         LanguageModelManager.refreshDownloaded()
-        app.bergamotModels.refreshInstalled()
+        withContext(Dispatchers.IO) { app.bergamotModels.refreshInstalled() }
     }
 
     val sourceName = settings.sourceLanguage.englishName
@@ -932,7 +934,7 @@ fun EngineScreen(
 
     LaunchedEffect(Unit) {
         LanguageModelManager.refreshDownloaded()
-        bergamotModels.refreshInstalled()
+        withContext(Dispatchers.IO) { bergamotModels.refreshInstalled() }
     }
 
     val active = settings.activeEngine

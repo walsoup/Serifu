@@ -2,6 +2,7 @@ package app.walsoup.serifu.ui.nav
 
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -11,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -106,7 +108,9 @@ fun SerifuNavHost(
             android.util.Log.w("SerifuNav", "Rejected navigation route", e)
         }
     }
-    val navSpec = tween<androidx.compose.ui.unit.IntOffset>(280, easing = FastOutSlowInEasing)
+    val navSpec = tween<IntOffset>(280, easing = FastOutSlowInEasing)
+    // Seekable predictive back already receives curved progress from the platform gesture, so scrub linearly.
+    val predictiveNavSpec = tween<IntOffset>(280, easing = LinearEasing)
     NavHost(
         navController = nav,
         startDestination = Routes.start(onboardingDone),
@@ -124,6 +128,12 @@ fun SerifuNavHost(
         },
         popExitTransition = {
             slideOutHorizontally(animationSpec = navSpec) { it }
+        },
+        predictivePopEnterTransition = {
+            slideInHorizontally(animationSpec = predictiveNavSpec) { -it / 4 }
+        },
+        predictivePopExitTransition = {
+            slideOutHorizontally(animationSpec = predictiveNavSpec) { it }
         },
     ) {
         composable(Routes.Home) {
