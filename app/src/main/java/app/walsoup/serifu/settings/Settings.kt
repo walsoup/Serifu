@@ -16,8 +16,9 @@ data class Settings(
     val sourceLanguage: SourceLanguage = SourceLanguage.JA,
     val targetLanguage: String = "en",
     val quality: QualityMode = QualityMode.FAST,
-    val onDeviceEngine: OnDeviceEngine = OnDeviceEngine.MLKIT,
-    val bergamotVariant: ModelVariant = ModelVariant.LITE,
+    val onDeviceEngine: OnDeviceEngine = OnDeviceEngine.BERGAMOT,
+    /** Bergamot is Full-only; the stored Lite value migrates to Full on read. */
+    val bergamotVariant: ModelVariant = ModelVariant.FULL,
     val settleDelayMs: Int = Tuning.SETTLE_DELAY_DEFAULT_MS,
     val readerPackages: Set<String> = emptySet(),
     val letteringFont: LetteringFont = LetteringFont.COMIC_NEUE,
@@ -40,8 +41,19 @@ data class Settings(
     val aiEndpoint: String = "",
     val reasoningEffort: ReasoningEffort = ReasoningEffort.AUTO,
 ) {
+    val apiPreset: ApiPreset
+        get() = ApiPreset.detect(aiEndpoint)
+
+    /**
+     * Cloud presets need an API key; local/custom endpoints only need the
+     * endpoint (keyless LAN servers and local proxies stay usable).
+     */
     val apiConfigured: Boolean
-        get() = aiApiKey.isNotBlank() || aiEndpoint.isNotBlank()
+        get() = if (apiPreset.requiresApiKey) {
+            aiApiKey.isNotBlank()
+        } else {
+            aiEndpoint.isNotBlank()
+        }
 
     /**
      * Translator the UI should treat as active. Progressive mode keeps the

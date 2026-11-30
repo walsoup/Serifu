@@ -90,7 +90,9 @@ internal fun Preferences.toSettings(
         targetLanguage = this[SettingsKeys.targetLanguage] ?: defaults.targetLanguage,
         quality = enumOr(this[SettingsKeys.quality], defaults.quality),
         onDeviceEngine = enumOr(this[SettingsKeys.onDeviceEngine], defaults.onDeviceEngine),
-        bergamotVariant = enumOr(this[SettingsKeys.bergamotVariant], defaults.bergamotVariant),
+        // Bergamot is Full-only since 1.0.0; stored Lite installs migrate silently.
+        bergamotVariant = enumOr(this[SettingsKeys.bergamotVariant], defaults.bergamotVariant)
+            .let { if (it == ModelVariant.LITE) ModelVariant.FULL else it },
         settleDelayMs = Tuning.snapSettleDelay(this[SettingsKeys.settleDelayMs] ?: defaults.settleDelayMs),
         readerPackages = this[SettingsKeys.readerPackages] ?: defaultReaders,
         letteringFont = enumOr(this[SettingsKeys.letteringFont], defaults.letteringFont),

@@ -67,6 +67,45 @@ class BergamotCatalogTest {
     }
 
     @Test
+    fun routesForSourceSkipsUnresolvableTargets() {
+        val catalog = BergamotCatalog.parse(SAMPLE)
+        val routes = BergamotCatalog.routesForSource(
+            catalog,
+            "ja",
+            listOf("en", "fr", "de", "ja"),
+            ModelVariant.FULL,
+        )
+        assertEquals(listOf("en", "fr"), routes.map { it.targetTag })
+        assertIs<ModelRoute.Direct>(routes[0].route)
+        assertIs<ModelRoute.Pivot>(routes[1].route)
+    }
+
+    @Test
+    fun norwegianResolvesToBokmal() {
+        assertEquals("nb", BergamotCatalog.catalogLanguage("no"))
+        val catalog = BergamotCatalog.fromRecords(
+            pairRecords("ja", "en") + pairRecords("en", "nb"),
+        )
+        val route = BergamotCatalog.resolveRoute(catalog, "ja", "no", ModelVariant.FULL)
+        assertIs<ModelRoute.Pivot>(route)
+        assertEquals("en", route.first.to)
+        assertEquals("nb", route.second.to)
+    }
+
+    private fun pairRecords(from: String, to: String): List<CatalogRecord> {
+        fun rec(type: String) = CatalogRecord(
+            name = "$type.$from$to.bin",
+            version = "1.0",
+            fileType = type,
+            architecture = "base",
+            sourceLanguage = from,
+            targetLanguage = to,
+            attachment = CatalogAttachment(location = "x/$type.bin"),
+        )
+        return listOf(rec("model"), rec("lex"), rec("vocab"))
+    }
+
+    @Test
     fun splitVocabPairsAreAccepted() {
         val catalog = BergamotCatalog.parse(SAMPLE)
         val enJa = catalog.pair("en", "ja")

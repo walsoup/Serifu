@@ -14,11 +14,46 @@
     <string name="lang_to_label">Translate to</string>
     <string name="lang_engine_label">Engine</string>
     <string name="lang_offline_models">Offline models</string>
-    <string name="lang_mlkit_summary">%1$d of %2$d installed · %3$d MB</string>
     <string name="lang_download_pair">Download %1$s → %2$s (%3$d MB)</string>
     <string name="lang_active_badge">Active</string>
     <string name="lang_bergamot_pair_ready">Installed · %1$d MB</string>
-    <string name="lang_bergamot_pair_size">%1$d MB · %2$s</string>
     <string name="lang_bergamot_installed">Installed models</string>
     <string name="lang_target_sheet_title">Translate to</string>
+
+    <!-- Active pair card states (labeled MB: download vs on phone) -->
+    <string name="lang_model_download_size">%1$d MB download</string>
+    <string name="lang_model_download_size_approx">~%1$d MB download</string>
+    <string name="lang_model_pivot_download_size">%1$d MB download · 2 models via English</string>
+    <string name="lang_model_on_phone">%1$d MB on phone</string>
+    <string name="lang_model_ready_mlkit">Ready on phone (~%1$d MB est.)</string>
+    <string name="lang_model_resolving">Checking model…</string>
+    <string name="lang_model_pivot_progress">Downloading %1$d of %2$d (%3$s) · %4$s</string>
+
+    <!-- Unsupported Bergamot pair (Languages Active card only) -->
+    <string name="lang_bergamot_unsupported">No Bergamot model for %1$s → %2$s</string>
+    <string name="lang_switch_to_mlkit">Switch to ML Kit</string>
+
+    <!-- Compact fallback row on Active card (shown ONLY when Bergamot is active) -->
+    <string name="lang_fallback_ready">Fallback: ML Kit ready</string>
+    <string name="lang_fallback_missing">Fallback: ML Kit not downloaded (~%1$d MB)</string>
+    <string name="lang_fallback_downloading">Fallback: downloading ML Kit…</string>
+    <string name="lang_fallback_download_action">Download</string>
+
+    <!-- Downloaded models section & split storage headers -->
+    <string name="lang_downloaded_title">Downloaded models</string>
+    <string name="lang_storage_bergamot_only">%1$d MB on phone</string>
+    <plurals name="lang_storage_mlkit_only">
+        <item quantity="one">%1$d ML Kit model (~%2$d MB est.)</item>
+        <item quantity="other">%1$d ML Kit models (~%2$d MB est.)</item>
+    </plurals>
+    <plurals name="lang_storage_mixed">
+        <item quantity="one">%1$d MB · %2$d ML Kit model</item>
+        <item quantity="other">%1$d MB · %2$d ML Kit models</item>
+    </plurals>
+
+    <!-- Downloaded model rows, e.g. "Japanese → English · Bergamot · 36 MB on phone" -->
+    <string name="lang_downloaded_bergamot_row">%1$s → %2$s</string>
+    <string name="lang_downloaded_bergamot_meta">Bergamot · %1$d MB on phone</string>
+    <string name="lang_downloaded_bergamot_unused_meta">Bergamot (unused Lite) · %1$d MB on phone</string>
+    <string name="lang_downloaded_mlkit_meta">ML Kit · ~%1$d MB est.</string>
 </resources>

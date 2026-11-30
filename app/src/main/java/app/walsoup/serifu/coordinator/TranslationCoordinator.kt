@@ -20,7 +20,9 @@ import app.serifu.core.coordinator.Phase
 import app.serifu.core.coordinator.Reducer
 import app.serifu.core.coordinator.ReducerConfig
 import app.serifu.core.image.LumaImage
+import app.serifu.core.model.OnDeviceEngine
 import app.serifu.core.model.PillSide
+import app.serifu.core.model.QualityMode
 import app.serifu.core.model.SourceLanguage
 import app.serifu.core.model.TriggerMode
 import app.serifu.core.translate.EngineId
@@ -37,6 +39,7 @@ import app.walsoup.serifu.overlay.OverlayManager
 import app.walsoup.serifu.overlay.PillPhase
 import app.walsoup.serifu.service.EventRouter
 import app.walsoup.serifu.settings.Settings
+import app.walsoup.serifu.ui.nav.Routes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +105,8 @@ class TranslationCoordinator(
     private var paused = false
     private var secureHintShown = false
     private var ocrUnavailableHintShown = false
+    private var lastEngine: EngineId? = null
+    private var fallbackToastShownFor: String? = null
 
     @Volatile
     private var pipelineStageRes: Int? = null
@@ -228,7 +233,15 @@ class TranslationCoordinator(
             overlays.dismissHud(animated = true)
             return
         }
-        overlays.showHud(HudModel(settings.sourceLanguage, settings.mode, paused, phaseWord()))
+        overlays.showHud(
+            HudModel(
+                settings.sourceLanguage,
+                settings.mode,
+                paused,
+                phaseWord(),
+                hudEngineLabel(),
+            ),
+        )
         send(Event.HudOpened)
     }
 
@@ -278,6 +291,24 @@ class TranslationCoordinator(
     override fun onOpenApp() {
         overlays.dismissHudImmediately()
         openApp()
+    }
+
+    override fun onOpenLanguages() {
+        overlays.dismissHudImmediately()
+        openAppRoute(Routes.Languages)
+    }
+
+    private fun hudEngineLabel(): String? {
+        val last = lastEngine ?: return null
+        return context.getString(
+            when {
+                last == EngineId.BERGAMOT -> R.string.hud_engine_bergamot
+                last == EngineId.AI_REMOTE || last == EngineId.GEMMA4_E2B -> R.string.hud_engine_ai
+                settings.onDeviceEngine == OnDeviceEngine.BERGAMOT &&
+                    settings.quality != QualityMode.BEST_ONLY -> R.string.hud_engine_mlkit_fallback
+                else -> R.string.hud_engine_mlkit
+            },
+        )
     }
 
     override fun onHudDismissed() {
@@ -554,14 +585,9 @@ class TranslationCoordinator(
                             UnavailableReason.TIMEOUT -> R.string.tooltip_timeout_tap
                             else -> R.string.tooltip_model_tap
                         }
-                        val targetRoute = if (settings.activeEngine.usingBergamot) {
-                            "settings/engine"
-                        } else {
-                            "settings/languages"
-                        }
                         withContext(Dispatchers.Main) {
                             overlays.showTooltip(context.getString(msgRes, missing.languageName)) {
-                                openAppRoute(targetRoute)
+                                openAppRoute(Routes.Languages)
                             }
                         }
                         send(Event.PageEmpty(generation))
@@ -600,10 +626,22 @@ class TranslationCoordinator(
                         "translateMlKit=${letterSnapshot.translateMlKitMs}ms translateBergamot=${letterSnapshot.translateBergamotMs}ms " +
                         "translateAi=${letterSnapshot.translateGemmaMs}ms total=${letterSnapshot.totalMs}ms cache=$cacheResult engine=${lettered.engine}",
                 )
+                lastEngine = lettered.engine
                 if (page == null) {
                     prevSnapshot = null
                     send(Event.PageEmpty(generation))
                 } else {
+                    val pairKey = "${settings.sourceLanguage.tag}->${settings.targetLanguage}"
+                    val fellBack = settings.onDeviceEngine == OnDeviceEngine.BERGAMOT &&
+                        settings.quality != QualityMode.BEST_ONLY &&
+                        lettered.engine == EngineId.MLKIT
+                    if (fellBack && fallbackToastShownFor != pairKey) {
+                        fallbackToastShownFor = pairKey
+                        // OverlayManager.addView needs the main thread; runProcess runs on Default.
+                        withContext(Dispatchers.Main) {
+                            overlays.showTooltip(context.getString(R.string.overlay_fallback_toast))
+                        }
+                    }
                     val variant = if (lettered.engine == EngineId.BERGAMOT) settings.bergamotVariant.name else null
                     pageCache.put(
                         fingerprint,
@@ -699,6 +737,7 @@ class TranslationCoordinator(
                                 upgraded,
                             )
                             val pageId = rememberPage(upgraded)
+                            lastEngine = EngineId.AI_REMOTE
                             send(Event.UpgradeReady(generation, pageId))
                         }
                     }

@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.serifu.bergamot.BergamotNative
 import app.serifu.core.model.ModelVariant
+import app.serifu.core.model.TargetLanguage
+import app.serifu.core.translate.BergamotCatalog
 import app.serifu.core.translate.ModelRoute
 import app.walsoup.serifu.R
 import app.walsoup.serifu.SerifuApp
@@ -39,6 +41,7 @@ import app.walsoup.serifu.settings.ActiveEngine
 import app.walsoup.serifu.settings.Settings
 import app.walsoup.serifu.ui.design.ActionButton
 import app.walsoup.serifu.ui.design.ActionStyle
+import app.walsoup.serifu.ui.design.apiSetupCta
 import app.walsoup.serifu.ui.design.Pill
 import app.walsoup.serifu.ui.design.Serifu
 import app.walsoup.serifu.ui.design.SerifuProgressBar
@@ -75,6 +78,43 @@ fun rememberBergamotRoute(
         }
     }
     return state
+}
+
+/**
+ * Target tags with no Bergamot route out of [sourceTag]. Empty while loading,
+ * when disabled, or when the catalog cannot be fetched (badges stay hidden).
+ */
+@Composable
+fun rememberBergamotUnsupportedTargets(
+    bergamotModels: BergamotModelManager,
+    sourceTag: String,
+    enabled: Boolean,
+): Set<String> {
+    var unsupported by remember(sourceTag, enabled) { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(sourceTag, enabled) {
+        if (!enabled) {
+            unsupported = null
+            return@LaunchedEffect
+        }
+        unsupported = try {
+            val catalog = bergamotModels.catalog()
+            val supported = BergamotCatalog.routesForSource(
+                catalog,
+                sourceTag,
+                TargetLanguage.all.map { it.tag },
+                ModelVariant.FULL,
+            ).map { it.targetTag }.toSet()
+            TargetLanguage.all.map { it.tag }
+                .filter { it != sourceTag && it !in supported }
+                .toSet()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            android.util.Log.w("BergamotSupport", "Failed to list Bergamot targets", t)
+            null
+        }
+    }
+    return unsupported.orEmpty()
 }
 
 @Composable
@@ -138,7 +178,7 @@ fun ActiveModelStatusCard(
                 if (showAction) {
                     Spacer(Modifier.height(12.dp))
                     ActionButton(
-                        text = stringResource(R.string.home_configure_api_cta),
+                        text = apiSetupCta(settings),
                         onClick = onOpenEngine,
                     )
                 }
@@ -280,7 +320,7 @@ fun ActiveModelStatusCard(
                                 color = Serifu.colors.textSecondary,
                             )
                         }
-                        StatusBadge(text = stringResource(R.string.pack_on_phone))
+                        StatusBadge(text = stringResource(R.string.active_value))
                     }
                 }
             }
@@ -319,8 +359,8 @@ fun ActiveModelStatusCard(
                 if (showAction) {
                     Spacer(Modifier.height(10.dp))
                     ActionButton(
-                        text = stringResource(R.string.engine_title),
-                        onClick = onOpenEngine,
+                        text = stringResource(R.string.home_unsupported_pair_cta),
+                        onClick = onOpenLanguages,
                         style = ActionStyle.Ghost,
                     )
                 }
@@ -329,11 +369,6 @@ fun ActiveModelStatusCard(
         }
 
         // Bergamot route resolved but not yet downloaded.
-        val variantLabel = if (settings.bergamotVariant == ModelVariant.LITE) {
-            stringResource(R.string.engine_bergamot_lite)
-        } else {
-            stringResource(R.string.engine_bergamot_full)
-        }
         val wifiBlocked = settings.wifiOnlyDownloads && !app.bergamotModels.isOnWifi()
         StatusCardContainer(attention = true, modifier = modifier) {
             Row(
@@ -343,7 +378,7 @@ fun ActiveModelStatusCard(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "$sourceName \u2192 $targetLabel",
+                        text = stringResource(R.string.model_not_downloaded),
                         style = Serifu.type.body.copy(fontWeight = FontWeight.Medium),
                         color = Serifu.colors.text,
                     )
@@ -352,7 +387,8 @@ fun ActiveModelStatusCard(
                         text = if (wifiBlocked) {
                             stringResource(R.string.wifi_required_error)
                         } else {
-                            "${stringResource(R.string.engine_tag_bergamot)} \u00B7 $variantLabel \u00B7 ${route.sizeMb} MB"
+                            val size = stringResource(R.string.lang_model_download_size, route.sizeMb)
+                            "${stringResource(R.string.engine_tag_bergamot)} \u00B7 $size"
                         },
                         style = Serifu.type.caption,
                         color = if (wifiBlocked) Serifu.colors.primaryText else Serifu.colors.textSecondary,
@@ -436,7 +472,7 @@ fun ActiveModelStatusCard(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "$sourceName \u2192 $targetLabel",
+                        text = stringResource(R.string.model_not_downloaded),
                         style = Serifu.type.body.copy(fontWeight = FontWeight.Medium),
                         color = Serifu.colors.text,
                     )
@@ -445,7 +481,8 @@ fun ActiveModelStatusCard(
                         text = if (wifiBlocked) {
                             stringResource(R.string.wifi_required_error)
                         } else {
-                            "${stringResource(R.string.engine_tag_mlkit)} \u00B7 $totalMb MB"
+                            val size = stringResource(R.string.lang_model_download_size_approx, totalMb)
+                            "${stringResource(R.string.engine_tag_mlkit)} \u00B7 $size"
                         },
                         style = Serifu.type.caption,
                         color = if (wifiBlocked) Serifu.colors.primaryText else Serifu.colors.textSecondary,
@@ -490,7 +527,7 @@ fun ActiveModelStatusCard(
             if (showAction) {
                 Spacer(Modifier.height(10.dp))
                 ActionButton(
-                    text = stringResource(R.string.home_configure_api_cta),
+                    text = apiSetupCta(settings),
                     onClick = onOpenEngine,
                 )
             }

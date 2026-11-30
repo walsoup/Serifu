@@ -89,7 +89,7 @@ class SerifuAccessibilityService : AccessibilityService() {
         )
         val bergamot = BergamotTranslationEngine(
             models = bergamotModels,
-            variant = { app.settingsRepository.settings.value?.bergamotVariant ?: ModelVariant.LITE },
+            variant = { app.settingsRepository.settings.value?.bergamotVariant ?: ModelVariant.FULL },
         )
         translator = OnDeviceTranslationEngine(
             mlKit = mlKit,
@@ -101,7 +101,7 @@ class SerifuAccessibilityService : AccessibilityService() {
             },
             variant = {
                 app.settingsRepository.settings.value?.bergamotVariant
-                    ?: ModelVariant.LITE
+                    ?: ModelVariant.FULL
             },
             quality = {
                 app.settingsRepository.settings.value?.quality

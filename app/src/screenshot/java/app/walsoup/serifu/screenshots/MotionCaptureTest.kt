@@ -294,5 +294,6 @@ private val NoopHudHost = object : HudHost {
     override fun onPauseToggle() = Unit
     override fun onPeek(held: Boolean) = Unit
     override fun onOpenApp() = Unit
+    override fun onOpenLanguages() = Unit
     override fun onDismiss() = Unit
 }

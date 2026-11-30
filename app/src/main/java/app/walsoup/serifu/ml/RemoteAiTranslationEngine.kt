@@ -12,6 +12,7 @@ import app.serifu.core.translate.PromptBuilder
 import app.serifu.core.translate.TranslationCache
 import app.serifu.core.translate.TranslationEngine
 import app.walsoup.serifu.settings.Settings
+import app.walsoup.serifu.settings.isGeminiEndpoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -300,9 +301,6 @@ class RemoteAiTranslationEngine(
         const val TAG = "RemoteAiTranslate"
     }
 }
-
-internal fun isGeminiEndpoint(endpoint: String): Boolean =
-    endpoint.contains("googleapis.com", ignoreCase = true)
 
 internal fun buildRemoteRequestUrl(endpoint: String, apiKey: String): String {
     val raw = endpoint.trim()

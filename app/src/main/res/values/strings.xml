@@ -44,10 +44,9 @@
     <string name="language_section_downloads">Downloads</string>
     <string name="language_section_network">Network</string>
     <string name="languages_body">Choose the language on the page, and the language you want to read.</string>
-    <string name="languages_pivot">Targets other than English pass through English inside the on-device translator.</string>
     <string name="target_label">Target</string>
-    <string name="wifi_only">Download packs on Wi-Fi only</string>
-    <string name="wifi_subtitle">Only download offline models (ML Kit and Bergamot) over unmetered Wi-Fi</string>
+    <string name="wifi_only">Download on Wi-Fi only</string>
+    <string name="wifi_subtitle">Only download offline models over unmetered Wi-Fi.</string>
     <string name="network_label">Network</string>
     <string name="installed_apps">Installed apps</string>
 
@@ -99,7 +98,6 @@
     <string name="pill_edge_label">Screen edge</string>
     <string name="engine_title">Engine</string>
     <string name="engine_body">Choose how pages are translated: completely on-device or through an API model.</string>
-    <string name="pack_on_phone">On the phone</string>
     <string name="pack_missing">Not downloaded</string>
     <string name="active_engine">Active engine</string>
     <string name="active_value">Active</string>
@@ -109,18 +107,11 @@
     <string name="engine_on_device_bergamot">On-device (Bergamot)</string>
     <string name="engine_on_device_desc">Runs 100% offline with ML Kit. Fast, private, no network required.</string>
     <string name="engine_mlkit_pill">ML Kit</string>
-    <string name="engine_mlkit_desc">Google on-device packs. Fast and familiar; about 30 MB per language.</string>
+    <string name="engine_mlkit_desc">Fast offline models from Google. Downloads ~30 MB per language.</string>
     <string name="engine_bergamot_pill">Bergamot</string>
-    <string name="engine_bergamot_desc">Better wording from Mozilla\'s offline models. Downloads about 20–55 MB per pair; falls back to ML Kit until ready.</string>
+    <string name="engine_bergamot_desc">Higher quality offline models from Mozilla. Downloads per language pair.</string>
     <string name="engine_api">API</string>
     <string name="engine_api_desc">Translates with an AI model of your choice, hosted or local. Pick a preset below, or paste any OpenAI-compatible endpoint.</string>
-    <string name="engine_bergamot_size_label">Model size</string>
-    <string name="engine_bergamot_lite">Lite</string>
-    <string name="engine_bergamot_lite_desc">Faster, smaller (%1$d MB)</string>
-    <string name="engine_bergamot_full">Full</string>
-    <string name="engine_bergamot_full_desc">Better wording, slower (%1$d MB)</string>
-    <string name="engine_bergamot_full_unavailable">Full isn\'t available for %1$s → %2$s yet</string>
-    <string name="engine_bergamot_lite_unavailable">Lite isn\'t available for %1$s → %2$s; Full will be used</string>
     <string name="engine_bergamot_ready">Bergamot ready for %1$s → %2$s</string>
     <string name="engine_bergamot_download">Download %1$s → %2$s (%3$s, %4$d MB)</string>
     <string name="engine_bergamot_fallback">Using ML Kit until the Bergamot model is downloaded</string>
@@ -340,7 +331,6 @@
     <string name="model_download_now">Download now (~%1$d MB)</string>
     <string name="model_download_pack">Download pack (~%1$d MB)</string>
     <string name="model_bergamot_missing_short">Model not downloaded · using ML Kit</string>
-    <string name="model_bergamot_missing_detail">Download %1$s → %2$s (%3$s, ~%4$d MB) for Bergamot, or keep using ML Kit.</string>
     <string name="model_bergamot_resolving">Checking available Bergamot models…</string>
     <string name="model_api_unconfigured">API not configured</string>
     <string name="model_api_unconfigured_detail">Add an API key or local endpoint to translate.</string>
@@ -355,20 +345,15 @@
     <string name="engine_bergamot_title">Bergamot (Quality · Offline)</string>
     <string name="engine_api_title_short">API (Best · Online / Local)</string>
     <string name="engine_api_mode_label">API mode</string>
-    <string name="engine_api_only_pill">API only</string>
-    <string name="engine_api_progressive_pill">Instant + AI</string>
-    <string name="engine_api_only_desc">Waits for the API response before drawing bubbles.</string>
-    <string name="engine_api_progressive_desc">Shows fast on-device translation immediately, then upgrades bubbles with AI.</string>
-    <string name="engine_bergamot_delete">Delete downloaded model</string>
+
+
     <string name="engine_bergamot_installed_section">Downloaded Bergamot models</string>
-    <string name="engine_manage_all_packs">Manage all language packs</string>
     <string name="engine_mlkit_pair_title">Active language pair</string>
     <string name="engine_api_presets_label">Quick presets</string>
     <string name="engine_api_preset_openai">OpenAI</string>
     <string name="engine_api_preset_gemini">Gemini</string>
     <string name="engine_api_preset_openrouter">OpenRouter</string>
     <string name="engine_api_preset_ollama">Ollama (Local)</string>
-    <string name="engine_on_device_bergamot_fallback">Bergamot (using ML Kit)</string>
     <string name="engine_on_device_api_progressive">Instant + AI</string>
 
     <string name="target_change">Change</string>
@@ -376,24 +361,19 @@
     <string name="target_all_languages">All %1$d languages</string>
     <string name="target_popular_languages">Popular languages</string>
     <string name="packs_active_pair_title">Active pair</string>
-    <string name="packs_overview_note">ML Kit downloads one pack per language (~30 MB each). Bergamot downloads pair models in Engine settings.</string>
     <string name="packs_bergamot_cta">Download in Engine settings</string>
     <string name="packs_needed_badge">Needed</string>
-    <string name="packs_delete_action">Remove</string>
 
     <string name="turn_on_auto">Turn on Auto mode</string>
     <string name="home_open_reader">Open %1$s</string>
     <string name="home_choose_reader">Open a reader app</string>
     <string name="home_select_readers_cta">Select reader apps</string>
-    <string name="home_configure_api_cta">Finish engine setup</string>
-    <string name="home_download_pack_cta">Download offline pack (~%1$d MB)</string>
     <string name="home_open_engine_cta">Open engine settings</string>
     <string name="home_status_watching">Watching %1$d reader apps</string>
     <string name="home_status_watching_one">Watching %1$s</string>
     <string name="home_status_no_readers">No reader apps selected yet</string>
     <string name="home_reader_picker_title">Open a reader app</string>
     <string name="home_reader_picker_subtitle">Serifu\'s floating pill attaches automatically when you open one of these apps.</string>
-    <string name="home_pack_missing_short">Needs a download</string>
     <string name="reader_apps_summary">Serifu letters only these apps</string>
 
     <string name="onboarding_welcome_lede_dynamic">Manga screen translator. %1$d quick steps, then you\'re ready to read.</string>
@@ -425,4 +405,59 @@
     <string name="sample_missing_pack_hint">Offline pack needed for %1$s → %2$s. Tap Download pack or Translate to fetch it.</string>
     <string name="sample_open_languages">Download pack</string>
     <string name="sample_toolbar_tip">Tap the page anytime to hide or show these controls.</string>
+
+    <!-- Mode & engine labels (shared across Home, Engine, HUD) -->
+    <string name="engine_mode_on_device">On-device</string>
+    <string name="engine_mode_progressive">On-device, then AI</string>
+    <string name="engine_mode_ai_only">AI only</string>
+    <string name="engine_name_bergamot">Bergamot</string>
+    <string name="engine_name_mlkit">ML Kit</string>
+    <!-- e.g. "On-device · Bergamot", "On-device, then AI · ML Kit" -->
+    <string name="engine_summary_composite">%1$s · %2$s</string>
+    <string name="engine_section_mode">Translation mode</string>
+    <string name="engine_section_on_device">On-device engine</string>
+    <string name="engine_section_ai">AI provider</string>
+    <string name="engine_mode_on_device_desc">Translates offline on this phone.</string>
+    <string name="engine_mode_progressive_desc">Shows on-device translation immediately, then upgrades bubbles with AI.</string>
+    <string name="engine_mode_ai_only_desc">Waits for the AI response before drawing bubbles.</string>
+
+    <!-- Unified delete confirmations -->
+    <string name="delete_bergamot_single_title">Delete %1$s → %2$s?</string>
+    <string name="delete_bergamot_single_body">Deletes %1$s → %2$s (%3$d MB on phone) from this phone.</string>
+    <!-- %1$s = "Japanese → English (36 MB)", %2$s = "English → French (34 MB)" -->
+    <string name="delete_bergamot_pivot_title">Delete %1$s → %2$s?</string>
+    <string name="delete_bergamot_pivot_body">Deletes %1$s and %2$s from this phone.</string>
+    <string name="delete_bergamot_half_item">%1$s → %2$s (%3$d MB)</string>
+    <string name="delete_mlkit_title">Delete %1$s model?</string>
+    <string name="delete_mlkit_body">Deletes the offline ML Kit model for %1$s from this phone.</string>
+
+    <!-- Home CTA (exact for Bergamot, approx for ML Kit, live downloading state) -->
+    <string name="home_download_model_cta">Download offline model (%1$d MB)</string>
+    <string name="home_download_model_cta_approx">Download offline model (~%1$d MB)</string>
+    <string name="home_downloading_model_cta">Downloading offline model…</string>
+    <string name="home_unsupported_pair_cta">Fix offline model</string>
+    <string name="home_configure_api_only_cta">Add API key</string>
+    <string name="home_configure_api_progressive_cta">Add API key for AI upgrades</string>
+    <string name="home_configure_endpoint_cta">Finish AI setup</string>
+
+    <!-- Home Languages row warnings (owns ALL offline model warnings) -->
+    <string name="model_not_downloaded">Model not downloaded</string>
+    <string name="home_model_missing_short">Download needed</string>
+    <string name="home_model_missing_fallback_short">Download needed · using ML Kit</string>
+    <string name="home_model_unsupported_short">Unsupported by Bergamot</string>
+
+    <!-- Overlay one-shot tooltip & touch-and-hold HUD -->
+    <string name="overlay_fallback_toast">Using ML Kit · Bergamot model not downloaded</string>
+    <string name="hud_engine_bergamot">Bergamot</string>
+    <string name="hud_engine_mlkit">ML Kit</string>
+    <string name="hud_engine_mlkit_fallback">ML Kit (fallback)</string>
+    <string name="hud_engine_ai">AI</string>
+    <string name="hud_open_languages">Models</string>
+
+    <!-- Target language sheet badge -->
+    <string name="target_mlkit_only_badge">ML Kit only</string>
+
+    <!-- Behaviour screen groups -->
+    <string name="behaviour_group_translation">Translation</string>
+    <string name="behaviour_group_pill">Floating pill</string>
 </resources>

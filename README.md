@@ -7,7 +7,7 @@
 Serifu translates manga, manhua, and manhwa on an Android phone. It screenshots a reader you choose, finds the bubbles, and draws English over them.
 
 - Japanese, Chinese, and Korean, plus Latin-script sources (English, French, Spanish, German, Italian, Portuguese)
-- On-device translation with ML Kit or Mozilla Bergamot (Lite/Full models), or an optional OpenAI-compatible cloud backend
+- On-device translation with Mozilla Bergamot or ML Kit, or an optional OpenAI-compatible cloud backend
 - One-time language pack download (ML Kit ~30 MB per language; Bergamot ~20–55 MB per pair)
 
 This tree is version 1.0.0, with `applicationId` `app.walsoup.serifu` and `minSdk` 30.
@@ -42,7 +42,7 @@ The rest of the settings sit on the home screen, under the trigger.
 | Lettering | Font, size range, sound effects (compact, cover, or off). A fresh install uses 9-22 sp. |
 | Reader apps | Packages Serifu is allowed to screenshot |
 | Behaviour | How long Auto waits after the last scroll (default 450 ms), plus honorifics and the pill |
-| Engine | On-device ML Kit, on-device Bergamot (Lite/Full), or an OpenAI-compatible API endpoint |
+| Engine | On-device Bergamot, on-device ML Kit, or an OpenAI-compatible API endpoint |
 | Debug | Region outlines and the reasoning level sent to the API engine |
 | About | Version and the OFL font licences |
 
@@ -71,7 +71,7 @@ Over a chosen reader, a pill sits on the screen edge. A tap translates the curre
 
 Three Gradle modules: `:core` (plain Kotlin, no Android imports), `:app` (the phone), and `:linen` (the design system the screens are built on). Serifu paints with its own palette: paper `#F3EEE3`, ink `#16140F`, hanko `#C8322B`.
 
-- **Translation** lives behind `TranslationEngine` in `:core`. On-device can use ML Kit or Bergamot (`:bergamot` NDK module + Mozilla model packs); Bergamot falls back to ML Kit until its pair is downloaded. The optional cloud backend posts the page's bubbles to your endpoint and keeps those replies in an in-memory cache for the session.
+- **Translation** lives behind `TranslationEngine` in `:core`. On-device defaults to Bergamot (`:bergamot` NDK module + Mozilla model packs) with ML Kit as the lightweight fallback; Bergamot falls back to ML Kit until its pair is downloaded. The optional cloud backend posts the page's bubbles to your endpoint and keeps those replies in an in-memory cache for the session.
 - **Page flow** is one pipeline: split the page, cluster the bubbles, OCR, translate, letter. The accessibility service and the sample page both run it.
 - **The reading loop** is a reducer. Accessibility callbacks become events; the reducer returns the next state plus effects like capture, process, show page, or move the pill.
 

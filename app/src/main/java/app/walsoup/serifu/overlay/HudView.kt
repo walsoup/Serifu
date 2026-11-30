@@ -23,6 +23,7 @@ data class HudModel(
     val mode: TriggerMode,
     val paused: Boolean,
     val phaseLabel: String? = null,
+    val engineLabel: String? = null,
 )
 
 interface HudHost {
@@ -31,6 +32,7 @@ interface HudHost {
     fun onPauseToggle()
     fun onPeek(held: Boolean)
     fun onOpenApp()
+    fun onOpenLanguages()
     fun onDismiss()
 }
 
@@ -148,6 +150,26 @@ class HudView(context: Context) : LinearLayout(context) {
             addView(peekSegment())
             addView(segment("Open", selected = false, letterSpace = false) { host?.onOpenApp() })
         })
+        if (model.engineLabel != null) {
+            addView(divider(gap))
+            addView(row(gap).apply {
+                addView(TextView(context).apply {
+                    text = model.engineLabel
+                    gravity = Gravity.CENTER_VERTICAL
+                    textSize = 11f
+                    maxLines = 1
+                    setTextColor(colors.textSecondary)
+                    layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+                })
+                addView(
+                    segment(
+                        context.getString(R.string.hud_open_languages),
+                        selected = false,
+                        letterSpace = false,
+                    ) { host?.onOpenLanguages() },
+                )
+            })
+        }
         applyPadding()
         poke()
     }
