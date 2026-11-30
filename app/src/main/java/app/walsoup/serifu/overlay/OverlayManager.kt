@@ -28,6 +28,7 @@ interface OverlayEvents {
     fun onPauseToggle()
     fun onPeek(held: Boolean)
     fun onOpenApp()
+    fun onOpenLanguages()
     fun onHudDismissed()
 }
 
@@ -291,6 +292,10 @@ class OverlayManager(
 
     override fun onOpenApp() {
         events?.onOpenApp()
+    }
+
+    override fun onOpenLanguages() {
+        events?.onOpenLanguages()
     }
 
     override fun onDismiss() {

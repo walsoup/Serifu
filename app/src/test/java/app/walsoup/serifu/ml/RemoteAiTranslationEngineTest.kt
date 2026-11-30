@@ -7,6 +7,7 @@ import app.serifu.core.translate.EngineId
 import app.serifu.core.translate.PageTranslationRequest
 import app.serifu.core.translate.TranslationCache
 import app.walsoup.serifu.settings.Settings
+import app.walsoup.serifu.settings.isGeminiEndpoint
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

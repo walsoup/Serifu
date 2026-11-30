@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 open class BergamotTranslationEngine(
     private val models: BergamotModelManager,
-    private val variant: () -> ModelVariant = { ModelVariant.LITE },
+    private val variant: () -> ModelVariant = { ModelVariant.FULL },
     private val cache: TranslationCache = TranslationCache(),
     private val clock: () -> Long = SystemClock::uptimeMillis,
     private val dispatcher: ExecutorCoroutineDispatcher = Executors

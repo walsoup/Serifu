@@ -73,6 +73,22 @@ class SettingsCodecTest {
     }
 
     @Test
+    fun storedLiteVariantMigratesToFull() {
+        val prefs = mutablePreferencesOf()
+        Settings(bergamotVariant = ModelVariant.LITE).writeTo(prefs)
+        val decoded = prefs.toSettings(defaultReaders = emptySet())
+        assertEquals(ModelVariant.FULL, decoded.bergamotVariant)
+    }
+
+    @Test
+    fun freshInstallDefaultsToBergamotFull() {
+        val fresh = mutablePreferencesOf().toSettings(defaultReaders = emptySet())
+        assertEquals(OnDeviceEngine.BERGAMOT, fresh.onDeviceEngine)
+        assertEquals(ModelVariant.FULL, fresh.bergamotVariant)
+        assertEquals(ActiveEngine.Kind.BERGAMOT, fresh.activeEngine.kind)
+    }
+
+    @Test
     fun missingReaderKeyUsesInstalledDefault() {
         val decoded = mutablePreferencesOf().toSettings(defaultReaders = setOf("app.mihon"))
         assertEquals(setOf("app.mihon"), decoded.readerPackages)

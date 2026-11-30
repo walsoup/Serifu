@@ -107,14 +107,14 @@ class BookTranslationService : Service() {
         )
         val bergamot = BergamotTranslationEngine(
             models = bergamotModels,
-            variant = { app.settingsRepository.settings.value?.bergamotVariant ?: ModelVariant.LITE },
+            variant = { app.settingsRepository.settings.value?.bergamotVariant ?: ModelVariant.FULL },
         )
         val translator = OnDeviceTranslationEngine(
             mlKit = mlKit,
             bergamot = bergamot,
             models = bergamotModels,
             preferred = { app.settingsRepository.settings.value?.onDeviceEngine ?: OnDeviceEngine.MLKIT },
-            variant = { app.settingsRepository.settings.value?.bergamotVariant ?: ModelVariant.LITE },
+            variant = { app.settingsRepository.settings.value?.bergamotVariant ?: ModelVariant.FULL },
             quality = { app.settingsRepository.settings.value?.quality ?: QualityMode.FAST },
         )
         val remoteAi = RemoteAiTranslationEngine(

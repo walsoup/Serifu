@@ -90,10 +90,12 @@ object BergamotCatalog {
 
     /**
      * Maps Serifu language tags onto Mozilla's catalog tags.
-     * Chinese defaults to Simplified (`zh-Hans`).
+     * Chinese defaults to Simplified (`zh-Hans`); Norwegian (`no`) resolves to
+     * Bokmål (`nb`), the only Norwegian catalog entry with English pairs.
      */
     fun catalogLanguage(tag: String): String = when (tag.lowercase()) {
         "zh" -> "zh-Hans"
+        "no" -> "nb"
         else -> tag.lowercase()
     }
 
@@ -129,6 +131,22 @@ object BergamotCatalog {
         val firstFiles = first.variants[firstArch] ?: return null
         val secondFiles = second.variants[secondArch] ?: return null
         return ModelRoute.Pivot(firstFiles, secondFiles)
+    }
+
+    /**
+     * Every downloadable route out of [sourceTag], one per target tag that
+     * resolves (direct, or English pivot). Targets with no route — including
+     * the source itself — are skipped, in the caller's order.
+     */
+    fun routesForSource(
+        catalog: Catalog,
+        sourceTag: String,
+        targetTags: List<String>,
+        variant: ModelVariant,
+    ): List<SourceRoute> {
+        return targetTags.mapNotNull { target ->
+            resolveRoute(catalog, sourceTag, target, variant)?.let { SourceRoute(target, it) }
+        }
     }
 
     private fun toModelFiles(
@@ -335,6 +353,8 @@ data class ModelFile(
     val transferBytes: Long
         get() = compressedSize.takeIf { it > 0L } ?: decompressedSize
 }
+
+data class SourceRoute(val targetTag: String, val route: ModelRoute)
 
 sealed interface ModelRoute {
     val totalBytes: Long

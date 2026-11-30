@@ -3,8 +3,9 @@ package app.walsoup.serifu.ui.design
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import app.walsoup.serifu.R
-import app.walsoup.serifu.settings.ActiveEngine
 import app.serifu.core.model.LetteringFont
+import app.serifu.core.model.OnDeviceEngine
+import app.serifu.core.model.QualityMode
 import app.serifu.core.model.SfxMode
 import app.serifu.core.model.TargetLanguage
 import app.serifu.core.model.TriggerMode
@@ -49,12 +50,45 @@ fun TriggerMode.hint(): String = stringResource(
 
 fun targetName(tag: String): String = TargetLanguage.fromTag(tag).englishName
 
+/**
+ * Display name for a Bergamot catalog tag as stored on disk. Catalog tags
+ * differ from app tags for Chinese variants and Norwegian Bokmål.
+ */
+fun bergamotDisplayName(tag: String): String = when (tag) {
+    "zh-Hans" -> "Chinese (Simplified)"
+    "zh-Hant" -> "Chinese (Traditional)"
+    "nb" -> "Norwegian (Bokmål)"
+    else -> TargetLanguage.fromTag(tag).englishName
+}
+
+/**
+ * Exact API setup CTA for `!apiConfigured` states. Shared by Home and the
+ * status card so the two can never disagree.
+ */
 @Composable
-fun engineSummaryLabel(settings: Settings, bergamotReady: Boolean): String = when (settings.activeEngine.kind) {
-    ActiveEngine.Kind.BERGAMOT -> stringResource(
-        if (bergamotReady) R.string.engine_on_device_bergamot else R.string.engine_on_device_bergamot_fallback,
+fun apiSetupCta(settings: Settings): String = stringResource(
+    when {
+        !settings.apiPreset.requiresApiKey -> R.string.home_configure_endpoint_cta
+        settings.quality == QualityMode.BEST_ONLY -> R.string.home_configure_api_only_cta
+        else -> R.string.home_configure_api_progressive_cta
+    },
+)
+
+@Composable
+fun engineSummaryLabel(settings: Settings, bergamotReady: Boolean): String {
+    val mode = stringResource(
+        when (settings.quality) {
+            QualityMode.FAST -> R.string.engine_mode_on_device
+            QualityMode.BEST_PROGRESSIVE -> R.string.engine_mode_progressive
+            QualityMode.BEST_ONLY -> R.string.engine_mode_ai_only
+        },
     )
-    ActiveEngine.Kind.ML_KIT -> stringResource(R.string.engine_on_device_mlkit)
-    ActiveEngine.Kind.API_PROGRESSIVE -> stringResource(R.string.engine_on_device_api_progressive)
-    ActiveEngine.Kind.API_ONLY -> stringResource(R.string.engine_api)
+    if (settings.quality == QualityMode.BEST_ONLY) return mode
+    val engine = stringResource(
+        when (settings.onDeviceEngine) {
+            OnDeviceEngine.BERGAMOT -> R.string.engine_name_bergamot
+            OnDeviceEngine.MLKIT -> R.string.engine_name_mlkit
+        },
+    )
+    return stringResource(R.string.engine_summary_composite, mode, engine)
 }

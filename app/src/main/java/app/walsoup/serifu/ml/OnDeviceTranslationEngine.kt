@@ -22,7 +22,7 @@ class OnDeviceTranslationEngine(
     private val models: BergamotModelManager,
     private val preferred: () -> OnDeviceEngine,
     private val nativeAvailable: () -> Boolean = { BergamotNative.available },
-    private val variant: () -> ModelVariant = { ModelVariant.LITE },
+    private val variant: () -> ModelVariant = { ModelVariant.FULL },
     private val quality: () -> QualityMode = { QualityMode.FAST },
 ) : TranslationEngine {
     override val id: EngineId

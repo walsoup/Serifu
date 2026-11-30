@@ -20,8 +20,8 @@ onboarding-5-light
 onboarding-5-dark
 languages-light
 languages-dark
-languages-network-light
-languages-network-dark
+languages-bergamot-light
+languages-bergamot-dark
 readers-light
 readers-dark
 lettering-light

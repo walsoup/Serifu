@@ -261,13 +261,8 @@ class ScreenScreenshotTest {
             Shot("languages", ready) { viewModel ->
                 LanguagesScreen(viewModel = viewModel, onBack = {}, onOpenEngine = {})
             },
-            Shot("languages-network", ready) { viewModel ->
-                LanguagesScreen(
-                    viewModel = viewModel,
-                    onBack = {},
-                    onOpenEngine = {},
-                    scrollState = remember { ScrollState(Int.MAX_VALUE) },
-                )
+            Shot("languages-bergamot", ready.copy(onDeviceEngine = OnDeviceEngine.BERGAMOT)) { viewModel ->
+                LanguagesScreen(viewModel = viewModel, onBack = {}, onOpenEngine = {})
             },
             Shot("readers", ready) { viewModel -> ReadersScreen(viewModel) {} },
             Shot("lettering", ready) { viewModel -> LetteringScreen(viewModel) {} },

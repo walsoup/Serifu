@@ -55,6 +55,7 @@ import app.walsoup.serifu.ui.components.rememberBergamotRoute
 import app.walsoup.serifu.ui.components.rememberLaunchableApps
 import app.walsoup.serifu.ui.design.ActionButton
 import app.walsoup.serifu.ui.design.ActionStyle
+import app.walsoup.serifu.ui.design.apiSetupCta
 import app.walsoup.serifu.ui.design.BrandLockup
 import app.walsoup.serifu.ui.design.Hairline
 import app.walsoup.serifu.ui.design.Pill
@@ -310,12 +311,26 @@ fun HomeScreen(
 
             SectionLabel(stringResource(R.string.config_label))
             Hairline()
-            val showMlKitWarning = active.usingMlKit && missingMlKitCodes.isNotEmpty()
+            val bergamotUnsupported = usingBergamot && resolvedBergamot != null &&
+                !resolvedBergamot.loading && resolvedBergamot.route == null
+            val bergamotMissing = usingBergamot && !bergamotReady && !bergamotUnsupported
+            val mlKitMissing = active.usingMlKit && missingMlKitCodes.isNotEmpty()
+            val showModelWarning = mlKitMissing || bergamotMissing || bergamotUnsupported
             SettingLine(
                 label = stringResource(R.string.languages_label),
                 value = stringResource(R.string.direction_format, settings.sourceLanguage.englishName, targetName),
-                subtitle = if (showMlKitWarning) stringResource(R.string.home_pack_missing_short) else null,
-                warning = showMlKitWarning,
+                subtitle = if (showModelWarning) {
+                    stringResource(
+                        when {
+                            bergamotUnsupported -> R.string.home_model_unsupported_short
+                            bergamotMissing -> R.string.home_model_missing_fallback_short
+                            else -> R.string.home_model_missing_short
+                        },
+                    )
+                } else {
+                    null
+                },
+                warning = showModelWarning,
                 onClick = { onNavigate(Routes.Languages) },
             )
             SettingLine(
@@ -350,7 +365,7 @@ fun HomeScreen(
                 onClick = { onNavigate(Routes.Behaviour) },
             )
             val engineValue = engineSummaryLabel(settings, bergamotReady = bergamotReady)
-            val engineNeedsAttention = (usingBergamot && !bergamotReady) || active.needsApiKey
+            val engineNeedsAttention = active.needsApiKey
             SettingLine(
                 label = stringResource(R.string.engine_label),
                 value = engineValue,
@@ -411,11 +426,15 @@ fun HomeScreen(
                     onClick = { viewModel.update { it.copy(mode = TriggerMode.AUTO) } },
                 )
                 active.needsApiKey -> ActionButton(
-                    text = stringResource(R.string.home_configure_api_cta),
+                    text = apiSetupCta(settings),
                     onClick = { onNavigate(Routes.Engine) },
                 )
-                active.usingMlKit && missingMlKitCodes.isNotEmpty() && !mlKitDownloading && app != null -> ActionButton(
-                    text = stringResource(R.string.home_download_pack_cta, missingMlKitMb),
+                (active.usingMlKit && mlKitDownloading) || (usingBergamot && bergamotDownloading) -> ActionButton(
+                    text = stringResource(R.string.home_downloading_model_cta),
+                    onClick = { onNavigate(Routes.Languages) },
+                )
+                active.usingMlKit && missingMlKitCodes.isNotEmpty() && app != null -> ActionButton(
+                    text = stringResource(R.string.home_download_model_cta_approx, missingMlKitMb),
                     onClick = {
                         LanguageModelManager.startDownload(
                             app.appScope,
@@ -425,11 +444,11 @@ fun HomeScreen(
                         )
                     },
                 )
-                usingBergamot && !bergamotReady && !bergamotDownloading -> {
+                usingBergamot && !bergamotReady -> {
                     val route = resolvedBergamot?.route
                     if (route != null && app != null) {
                         ActionButton(
-                            text = stringResource(R.string.home_download_pack_cta, route.sizeMb),
+                            text = stringResource(R.string.home_download_model_cta, route.sizeMb),
                             onClick = {
                                 app.bergamotModels.startDownloadRoute(
                                     app.appScope,
@@ -440,8 +459,8 @@ fun HomeScreen(
                         )
                     } else {
                         ActionButton(
-                            text = stringResource(R.string.home_open_engine_cta),
-                            onClick = { onNavigate(Routes.Engine) },
+                            text = stringResource(R.string.home_unsupported_pair_cta),
+                            onClick = { onNavigate(Routes.Languages) },
                         )
                     }
                 }

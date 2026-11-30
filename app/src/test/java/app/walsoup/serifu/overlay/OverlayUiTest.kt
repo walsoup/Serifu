@@ -19,6 +19,7 @@ import app.serifu.core.Tuning
 import app.serifu.core.model.PillSide
 import app.serifu.core.model.SourceLanguage
 import app.serifu.core.model.TriggerMode
+import app.walsoup.serifu.R
 import app.walsoup.serifu.ui.design.DarkPalette
 import app.walsoup.serifu.ui.design.LightPalette
 import java.time.Duration
@@ -26,6 +27,8 @@ import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,6 +85,7 @@ class OverlayUiTest {
                 override fun onPauseToggle() { toggles++ }
                 override fun onPeek(held: Boolean) = Unit
                 override fun onOpenApp() = Unit
+                override fun onOpenLanguages() = Unit
                 override fun onDismiss() = Unit
             },
         )
@@ -92,6 +96,52 @@ class OverlayUiTest {
         // View.onTouchEvent posts PerformClick to the main looper; drain it so the tap lands.
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("one tap is one toggle", 1, toggles)
+    }
+
+    @Test
+    fun hudEngineRowOpensLanguages() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        var opens = 0
+        val view = HudView(activity)
+        view.bind(
+            object : HudHost {
+                override fun onSource(language: SourceLanguage) = Unit
+                override fun onMode(mode: TriggerMode) = Unit
+                override fun onPauseToggle() = Unit
+                override fun onPeek(held: Boolean) = Unit
+                override fun onOpenApp() = Unit
+                override fun onOpenLanguages() { opens++ }
+                override fun onDismiss() = Unit
+            },
+        )
+        view.render(
+            HudModel(
+                source = SourceLanguage.JA,
+                mode = TriggerMode.AUTO,
+                paused = false,
+                engineLabel = "ML Kit (fallback)",
+            ),
+        )
+        activity.setContentView(view)
+        layout(view)
+        assertNotNull("engine label must render", findText(view, "ML Kit (fallback)"))
+        val models = findText(view, activity.getString(R.string.hud_open_languages))
+            ?: error("Models shortcut missing")
+        tap(models)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("one tap opens Languages once", 1, opens)
+    }
+
+    @Test
+    fun hudHidesEngineRowWithoutLabel() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val view = hud(activity)
+        activity.setContentView(view)
+        layout(view)
+        assertNull(
+            "no engine row without a label",
+            findText(view, activity.getString(R.string.hud_open_languages)),
+        )
     }
 
     @Test
@@ -217,6 +267,7 @@ class OverlayUiTest {
             override fun onPauseToggle() = Unit
             override fun onPeek(held: Boolean) = Unit
             override fun onOpenApp() = Unit
+            override fun onOpenLanguages() = Unit
             override fun onDismiss() { dismissals++ }
         })
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
@@ -248,6 +299,7 @@ class OverlayUiTest {
                     if (isHeld) held++ else released++
                 }
                 override fun onOpenApp() = Unit
+                override fun onOpenLanguages() = Unit
                 override fun onDismiss() = Unit
             },
         )
@@ -452,5 +504,6 @@ private val NoopHudHost = object : HudHost {
     override fun onPauseToggle() = Unit
     override fun onPeek(held: Boolean) = Unit
     override fun onOpenApp() = Unit
+    override fun onOpenLanguages() = Unit
     override fun onDismiss() = Unit
 }

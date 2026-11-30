@@ -137,7 +137,7 @@ jobs:
           Serifu translates manga, manhua, and manhwa in place on your phone. It screenshots a reader app you choose, finds the speech bubbles, and draws English over them.
 
           - Japanese, Chinese, and Korean, plus Latin-script sources (English, French, Spanish, German, Italian, Portuguese)
-          - On-device translation with ML Kit or Mozilla Bergamot offline models, plus optional OpenAI-compatible cloud backend
+          - On-device translation with Mozilla Bergamot or ML Kit offline models, plus optional OpenAI-compatible cloud backend
           - Auto and manual translate triggers, with a floating HUD over your reader
 
           ## Install
