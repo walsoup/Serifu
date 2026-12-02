@@ -245,7 +245,8 @@ object Tuning {
     const val PILL_Y_FRACTION_DEFAULT = 0.62f
     const val TOOLTIP_DISMISS_MS = 4_000L
 
-    const val ONBOARDING_STEPS = 5
+    /** Welcome, then Languages, Accessibility, and Reader apps. */
+    const val ONBOARDING_STEPS = 4
 
     fun minScreenshotIntervalMs(sdkInt: Int): Long =
         if (sdkInt >= API_SCREENSHOT_INTERVAL_BREAK) {
