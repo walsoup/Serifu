@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sample_show_boxes">Show boxes</string>
+    <string name="sample_done_finish_setup">Done · Finish setup</string>
+    <string name="sample_cellular_title">Download over cellular? (%1$d MB)</string>
+    <string name="sample_cellular_body">You are off Wi-Fi. Download the translation pack over cellular data?</string>
+</resources>
