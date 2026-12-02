@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,19 +28,29 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,7 +73,6 @@ import app.walsoup.serifu.ui.design.Pill
 import app.walsoup.serifu.ui.design.ScriptCell
 import app.walsoup.serifu.ui.design.Serifu
 import app.walsoup.serifu.ui.design.SettingLine
-import app.walsoup.serifu.ui.design.StatusBadge
 import app.walsoup.serifu.ui.design.engineSummaryLabel
 import app.walsoup.serifu.ui.design.fullName
 import app.walsoup.serifu.ui.design.hint
@@ -96,6 +106,8 @@ fun HomeScreen(
     val readers = settings.readerPackages
     val version = remember(context.packageName) { context.versionName() }
     val targetName = targetName(settings.targetLanguage)
+    val density = LocalDensity.current
+    var footerHeightPx by remember { mutableIntStateOf(0) }
 
     val launchableApps = rememberLaunchableApps()
     val selectedLaunchableReaders = remember(launchableApps, readers) {
@@ -114,9 +126,7 @@ fun HomeScreen(
     }
     val missingMlKitCodes = neededCodes.filter { it !in downloadedCodes }
     val mlKitDownloading = neededCodes.any { it in inProgressCodes }
-    val missingMlKitMb = missingMlKitCodes.sumOf { code ->
-        LanguageModelManager.ALL_PACKS.firstOrNull { it.code == code }?.sizeMb ?: 30
-    }
+    val mlKitReady = missingMlKitCodes.isEmpty()
 
     val active = settings.activeEngine
     val usingBergamot = active.usingBergamot
@@ -142,6 +152,7 @@ fun HomeScreen(
     val bergamotInProgress by (app?.bergamotModels?.inProgressKeys ?: kotlinx.coroutines.flow.MutableStateFlow(emptySet()))
         .collectAsStateWithLifecycle()
     val bergamotDownloading = bergamotRouteKeys.any { it in bergamotInProgress }
+    val modelDownloading = (active.usingMlKit && mlKitDownloading) || (usingBergamot && bergamotDownloading)
 
     if (showReaderPicker) {
         ReaderPickerDialog(
@@ -158,7 +169,23 @@ fun HomeScreen(
         )
     }
 
-    Column(
+    val translationUsable = when {
+        active.apiOnly -> active.apiConfigured
+        usingBergamot -> bergamotReady || mlKitReady
+        active.usingMlKit -> mlKitReady
+        else -> true
+    }
+    val canOpenReader =
+        settings.onboardingDone &&
+            isServiceActive &&
+            settings.mode != TriggerMode.OFF &&
+            !active.needsApiKey &&
+            translationUsable &&
+            installedReaders.isNotEmpty()
+
+    val footerPad = with(density) { footerHeightPx.toDp() }.coerceAtLeast(72.dp) + 24.dp
+
+    Box(
         Modifier
             .fillMaxSize()
             .background(c.bg)
@@ -166,43 +193,30 @@ fun HomeScreen(
     ) {
         Column(
             Modifier
-                .weight(1f)
+                .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(horizontal = Serifu.margin),
+                .padding(horizontal = Serifu.margin)
+                .padding(bottom = footerPad),
         ) {
             Spacer(Modifier.height(28.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BrandLockup()
-                if (settings.onboardingDone && isServiceActive && settings.mode != TriggerMode.OFF) {
-                    StatusBadge(
-                        text = settings.mode.label(),
-                        highlighted = true,
-                    )
-                }
-            }
+            BrandLockup()
 
             if (settings.onboardingDone && isServiceActive && settings.mode != TriggerMode.OFF) {
                 Spacer(Modifier.height(10.dp))
-                val watchingText = when {
-                    installedReaders.isEmpty() -> stringResource(R.string.home_status_no_readers)
-                    installedReaders.size == 1 -> stringResource(
-                        R.string.home_status_watching_one,
-                        installedReaders.first().label,
-                    )
-                    else -> stringResource(
-                        R.string.home_status_watching,
-                        installedReaders.size,
+                if (installedReaders.isEmpty()) {
+                    ReadersBanner(onClick = { onNavigate(Routes.Readers) })
+                } else {
+                    val watchingText = if (installedReaders.size == 1) {
+                        stringResource(R.string.home_status_watching_one, installedReaders.first().label)
+                    } else {
+                        stringResource(R.string.home_status_watching, installedReaders.size)
+                    }
+                    Text(
+                        text = watchingText,
+                        style = Serifu.type.caption,
+                        color = c.textSecondary,
                     )
                 }
-                Text(
-                    text = watchingText,
-                    style = Serifu.type.caption,
-                    color = if (installedReaders.isEmpty()) c.primaryText else c.textSecondary,
-                )
             }
 
             if (settings.onboardingDone && !isServiceActive) {
@@ -216,7 +230,6 @@ fun HomeScreen(
             Spacer(Modifier.height(20.dp))
             Hairline()
 
-            // Hero: the current direction. Tapping it opens the language settings.
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -224,7 +237,7 @@ fun HomeScreen(
                         onClickLabel = stringResource(R.string.change_languages),
                         onClick = { onNavigate(Routes.Languages) },
                     )
-                    .padding(vertical = 20.dp),
+                    .padding(vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
@@ -232,13 +245,13 @@ fun HomeScreen(
                     style = Serifu.type.hero,
                     color = c.text,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = "\u2193",
                     style = TextStyle(fontSize = 15.sp, fontFamily = FontFamily.Monospace),
                     color = c.primaryText,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = targetName.uppercase(),
                     style = Serifu.type.monoSmall.copy(letterSpacing = 3.sp, fontWeight = FontWeight.Medium),
@@ -247,15 +260,14 @@ fun HomeScreen(
             }
             Hairline()
 
-            val showStatusCard = app != null
-            if (showStatusCard && app != null) {
+            if (app != null) {
                 ActiveModelStatusCard(
                     settings = settings,
                     onOpenEngine = { onNavigate(Routes.Engine) },
                     onOpenLanguages = { onNavigate(Routes.Languages) },
-                    showReadyState = false,
+                    showReadyState = true,
                     resolvedRoute = resolvedBergamot,
-                    showAction = false,
+                    showAction = true,
                     modifier = Modifier.padding(top = 16.dp),
                 )
             }
@@ -263,25 +275,32 @@ fun HomeScreen(
             Spacer(Modifier.height(24.dp))
 
             SectionLabel(stringResource(R.string.script_label))
-            Row(
-                modifier = Modifier
+            val langScroll = rememberScrollState()
+            Box(
+                Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .rightEdgeFade(langScroll),
             ) {
-                SourceLanguage.entries.forEach { lang ->
-                    ScriptCell(
-                        glyph = when (lang) {
-                            SourceLanguage.JA -> "\u3042"
-                            SourceLanguage.ZH -> "\u4E2D"
-                            SourceLanguage.KO -> "\uD55C"
-                            else -> lang.seal
-                        },
-                        name = lang.englishName,
-                        selected = settings.sourceLanguage == lang,
-                        onClick = { viewModel.update { it.copy(sourceLanguage = lang) } },
-                        modifier = Modifier.width(96.dp),
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(langScroll),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SourceLanguage.entries.forEach { lang ->
+                        ScriptCell(
+                            glyph = when (lang) {
+                                SourceLanguage.JA -> "\u3042"
+                                SourceLanguage.ZH -> "\u4E2D"
+                                SourceLanguage.KO -> "\uD55C"
+                                else -> lang.seal
+                            },
+                            name = lang.englishName,
+                            selected = settings.sourceLanguage == lang,
+                            onClick = { viewModel.update { it.copy(sourceLanguage = lang) } },
+                            modifier = Modifier.width(96.dp),
+                        )
+                    }
                 }
             }
 
@@ -305,12 +324,19 @@ fun HomeScreen(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text(settings.mode.hint(), style = Serifu.type.caption, color = c.textSecondary)
+            Text(
+                text = if (settings.mode == TriggerMode.AUTO) {
+                    stringResource(R.string.home_trigger_auto_hint)
+                } else {
+                    settings.mode.hint()
+                },
+                style = Serifu.type.caption,
+                color = c.textSecondary,
+            )
 
             Spacer(Modifier.height(28.dp))
 
             SectionLabel(stringResource(R.string.config_label))
-            Hairline()
             val bergamotUnsupported = usingBergamot && resolvedBergamot != null &&
                 !resolvedBergamot.loading && resolvedBergamot.route == null
             val bergamotMissing = usingBergamot && !bergamotReady && !bergamotUnsupported
@@ -360,8 +386,8 @@ fun HomeScreen(
                 onClick = { onNavigate(Routes.Readers) },
             )
             SettingLine(
-                label = stringResource(R.string.behaviour_label),
-                value = stringResource(R.string.behaviour_settle_summary, settings.settleDelayMs),
+                label = stringResource(R.string.home_behavior_label),
+                value = stringResource(R.string.home_behavior_settle_summary, settings.settleDelayMs),
                 onClick = { onNavigate(Routes.Behaviour) },
             )
             val engineValue = engineSummaryLabel(settings, bergamotReady = bergamotReady)
@@ -383,35 +409,27 @@ fun HomeScreen(
                 onClick = { onNavigate(Routes.Book) },
             )
             SettingLine(
+                label = stringResource(R.string.home_sample_page),
+                onClick = { context.startActivity(Intent(context, TestPageActivity::class.java)) },
+            )
+            SettingLine(
                 label = stringResource(R.string.about_label),
                 value = "v$version",
                 mono = true,
                 onClick = { onNavigate(Routes.About) },
                 showHairline = false,
             )
-
-            Spacer(Modifier.height(120.dp))
         }
 
-        // Thumb zone: primary action resolves the top blocker, or opens a reader directly when ready.
         Column(
             Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(c.bg)
+                .onSizeChanged { footerHeightPx = it.height }
                 .padding(horizontal = Serifu.margin, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Exactly one action per state: the fix when something blocks translation,
-            // otherwise the way into a reader. The sample page stays a quiet second path.
-            val canOpenReader =
-                settings.onboardingDone &&
-                    isServiceActive &&
-                    settings.mode != TriggerMode.OFF &&
-                    !active.needsApiKey &&
-                    !(active.usingMlKit && missingMlKitCodes.isNotEmpty()) &&
-                    !(usingBergamot && !bergamotReady) &&
-                    installedReaders.isNotEmpty()
-
             when {
                 !settings.onboardingDone -> ActionButton(
                     text = stringResource(R.string.begin_setup),
@@ -429,66 +447,45 @@ fun HomeScreen(
                     text = apiSetupCta(settings),
                     onClick = { onNavigate(Routes.Engine) },
                 )
-                (active.usingMlKit && mlKitDownloading) || (usingBergamot && bergamotDownloading) -> ActionButton(
-                    text = stringResource(R.string.home_downloading_model_cta),
-                    onClick = { onNavigate(Routes.Languages) },
-                )
-                active.usingMlKit && missingMlKitCodes.isNotEmpty() && app != null -> ActionButton(
-                    text = stringResource(R.string.home_download_model_cta_approx, missingMlKitMb),
+                modelDownloading -> ActionButton(
+                    text = stringResource(R.string.home_cancel_download),
                     onClick = {
-                        LanguageModelManager.startDownload(
-                            app.appScope,
-                            missingMlKitCodes.toSet(),
-                            settings.wifiOnlyDownloads,
-                            context,
-                        )
+                        if (usingBergamot) {
+                            resolvedBergamot?.route?.let { route ->
+                                app?.bergamotModels?.cancelRouteDownload(route)
+                            }
+                        }
+                        if (mlKitDownloading) {
+                            LanguageModelManager.cancelDownload(neededCodes.toSet())
+                        }
                     },
+                    style = ActionStyle.Ghost,
                 )
-                usingBergamot && !bergamotReady -> {
-                    val route = resolvedBergamot?.route
-                    if (route != null && app != null) {
-                        ActionButton(
-                            text = stringResource(R.string.home_download_model_cta, route.sizeMb),
-                            onClick = {
-                                app.bergamotModels.startDownloadRoute(
-                                    app.appScope,
-                                    route,
-                                    settings.wifiOnlyDownloads,
-                                )
-                            },
-                        )
-                    } else {
-                        ActionButton(
-                            text = stringResource(R.string.home_unsupported_pair_cta),
-                            onClick = { onNavigate(Routes.Languages) },
-                        )
-                    }
-                }
                 installedReaders.isEmpty() -> ActionButton(
                     text = stringResource(R.string.home_select_readers_cta),
                     onClick = { onNavigate(Routes.Readers) },
                 )
-                selectedLaunchableReaders.size == 1 -> {
+                selectedLaunchableReaders.size == 1 && canOpenReader -> {
                     val reader = selectedLaunchableReaders.first()
                     ActionButton(
                         text = stringResource(R.string.home_open_reader, reader.label),
                         onClick = { launchPackage(context, reader.packageName) },
                     )
                 }
-                selectedLaunchableReaders.size > 1 -> ActionButton(
+                selectedLaunchableReaders.size > 1 && canOpenReader -> ActionButton(
                     text = stringResource(R.string.home_choose_reader),
                     onClick = { showReaderPicker = true },
                 )
-                else -> ActionButton(
-                    text = stringResource(R.string.open_test_page),
+                canOpenReader -> ActionButton(
+                    text = stringResource(R.string.home_sample_page),
                     onClick = { context.startActivity(Intent(context, TestPageActivity::class.java)) },
                     style = ActionStyle.Tonal,
                 )
-            }
-            if (canOpenReader) {
-                SamplePageLink {
-                    context.startActivity(Intent(context, TestPageActivity::class.java))
-                }
+                else -> ActionButton(
+                    text = stringResource(R.string.home_sample_page),
+                    onClick = { context.startActivity(Intent(context, TestPageActivity::class.java)) },
+                    style = ActionStyle.Ghost,
+                )
             }
         }
     }
@@ -575,7 +572,6 @@ private fun SectionLabel(text: String) {
     Spacer(Modifier.height(10.dp))
 }
 
-/** Something blocks translation: say what. The single fix action lives in the thumb zone. */
 @Composable
 private fun AttentionBanner(title: String, body: String) {
     val c = Serifu.colors
@@ -594,31 +590,58 @@ private fun AttentionBanner(title: String, body: String) {
     }
 }
 
-/** The sample page: a quiet alternative to opening a reader, never the headline action. */
 @Composable
-private fun SamplePageLink(onClick: () -> Unit) {
+private fun ReadersBanner(onClick: () -> Unit) {
     val c = Serifu.colors
+    val shape = RoundedCornerShape(Serifu.radiusControl)
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(Serifu.radiusControl))
+            .clip(shape)
+            .background(c.surface)
+            .border(1.5.dp, c.primary, shape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.Center,
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            stringResource(R.string.open_test_page),
-            style = Serifu.type.caption.copy(fontSize = 13.sp),
-            color = c.textSecondary,
+            text = stringResource(R.string.home_status_no_readers),
+            style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
+            color = c.primaryText,
+            modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(6.dp))
-        Text("\u203A", style = Serifu.type.caption.copy(fontSize = 15.sp), color = c.muted)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.home_select_apps),
+            style = Serifu.type.caption.copy(fontWeight = FontWeight.SemiBold),
+            color = c.primaryText,
+        )
+        Spacer(Modifier.width(4.dp))
+        Text("\u203A", style = Serifu.type.body.copy(fontSize = 18.sp), color = c.primaryText)
     }
 }
 
-/** Plain words for the sound-effect mode, so the home row does not speak in enum names. */
+@Composable
+private fun Modifier.rightEdgeFade(scroll: ScrollState, edge: Dp = 24.dp): Modifier {
+    val density = LocalDensity.current
+    if (!scroll.canScrollForward) return this
+    return this
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val edgePx = with(density) { edge.toPx() }
+            val start = ((size.width - edgePx) / size.width).coerceIn(0f, 1f)
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    0f to Color.Black,
+                    start to Color.Black,
+                    1f to Color.Transparent,
+                ),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+}
+
 @Composable
 private fun sfxSummary(mode: SfxMode): String = stringResource(
     when (mode) {

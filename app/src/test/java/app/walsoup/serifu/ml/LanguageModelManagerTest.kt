@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import java.io.File
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -119,6 +120,17 @@ class LanguageModelManagerTest {
         assertEquals(DownloadErrorKind.NETWORK, error?.kind)
         assertFalse(error?.message.orEmpty().contains("SHA-256"))
         assertFalse(error?.message.orEmpty().contains("abcdef"))
+    }
+
+    @Test
+    fun installedBytesSumsOnDiskFiles() = runBlocking {
+        val dir = File(context.noBackupFilesDir, "com.google.mlkit.translate.models/ja")
+        dir.mkdirs()
+        File(dir, "model.bin").writeBytes(ByteArray(4096))
+        LanguageModelManager.probeDownloaded = { setOf("ja") }
+        LanguageModelManager.refreshDownloaded()
+        val bytes = LanguageModelManager.installedBytes(context)
+        assertEquals(4096L, bytes["ja"])
     }
 
     @Test

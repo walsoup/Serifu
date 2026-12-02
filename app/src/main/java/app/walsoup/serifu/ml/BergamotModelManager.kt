@@ -113,6 +113,31 @@ class BergamotModelManager(
         )
     }
 
+    /**
+     * Bytes actually on disk for [route]. Catalog transfer size is ignored
+     * when installed files exist; callers must not show both.
+     */
+    fun onDiskBytes(route: ModelRoute): Long {
+        val installed = _installed.value
+        fun match(model: ModelFiles): Long {
+            val from = BergamotCatalog.catalogLanguage(model.from)
+            val to = BergamotCatalog.catalogLanguage(model.to)
+            return installed.firstOrNull {
+                it.from == from && it.to == to && it.architecture == model.architecture
+            }?.bytes ?: 0L
+        }
+        return when (route) {
+            is ModelRoute.Direct -> match(route.model)
+            is ModelRoute.Pivot -> match(route.first) + match(route.second)
+        }
+    }
+
+    /** Bytes that will cross the network for this route (archive / transfer). */
+    fun fetchBytes(route: ModelRoute): Long = when (route) {
+        is ModelRoute.Direct -> route.model.transferBytes
+        is ModelRoute.Pivot -> route.first.transferBytes + route.second.transferBytes
+    }
+
     fun clearRouteErrors(route: ModelRoute) {
         val keys = routeStorageKeys(route).toSet()
         _downloadErrors.update { it - keys }
