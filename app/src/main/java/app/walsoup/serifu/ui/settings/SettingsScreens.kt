@@ -8,8 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,10 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.AnimatedVisibility
@@ -33,7 +37,19 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,7 +62,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -87,6 +102,7 @@ import androidx.compose.foundation.verticalScroll
 import app.walsoup.serifu.ml.BergamotInstalledModel
 import app.walsoup.serifu.ml.BergamotModelManager
 import app.walsoup.serifu.ml.DownloadError
+import app.walsoup.serifu.ml.NetworkStatus
 import app.walsoup.serifu.ui.components.label
 import app.walsoup.serifu.ml.LanguageModelManager
 import app.walsoup.serifu.ml.LanguagePack
@@ -126,6 +142,7 @@ import app.walsoup.serifu.ui.design.SerifuTextField
 import app.walsoup.serifu.ui.design.SettingLine
 import app.walsoup.serifu.ui.design.SwitchLine
 import app.walsoup.serifu.ui.design.TopBar
+import app.walsoup.serifu.ui.design.rememberTick
 import app.walsoup.serifu.ui.versionName
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,6 +155,7 @@ fun LanguagesScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val c = Serifu.colors
+    val readyGreen = readyGreen()
     val context = LocalContext.current
     val app = context.applicationContext as SerifuApp
     val downloadedCodes by LanguageModelManager.downloadedCodes.collectAsStateWithLifecycle()
@@ -152,6 +170,7 @@ fun LanguagesScreen(
     var pendingDelete by remember { mutableStateOf<LanguagePack?>(null) }
     var pendingBergamotDelete by remember { mutableStateOf<BergamotInstalledModel?>(null) }
     var pendingRouteDelete by remember { mutableStateOf<ModelRoute?>(null) }
+    var pendingCellular by remember { mutableStateOf<CellularRequest?>(null) }
     var pickingTarget by rememberSaveable { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
@@ -200,10 +219,29 @@ fun LanguagesScreen(
         enabled = bergamotActive,
     )
 
+    val route = resolvedRoute.route
+    val routeKeys = route?.let { app.bergamotModels.routeStorageKeys(it) }.orEmpty()
+    val routeDownloading = routeKeys.any { it in bergamotInProgress }
+    val routeAgg = route?.let { app.bergamotModels.routeProgress(it, bergamotProgress, bergamotReadyKeys) }
+    val routeError = routeKeys.firstNotNullOfOrNull { bergamotErrors[it] }
+    val routeReady = route != null && routeKeys.isNotEmpty() && routeKeys.all { it in bergamotReadyKeys }
+    val routeOnPhoneMb = route?.let { onDiskRouteMb(app.bergamotModels, bergamotInstalled, it) } ?: 0
+    val mlKitActiveDownloading = !bergamotActive && downloadingNeeded.isNotEmpty()
+
     val activeEngineLabel = when (settings.activeEngine.kind) {
         ActiveEngine.Kind.ML_KIT -> stringResource(R.string.engine_tag_mlkit)
         ActiveEngine.Kind.BERGAMOT -> stringResource(R.string.engine_tag_bergamot)
         ActiveEngine.Kind.API_ONLY, ActiveEngine.Kind.API_PROGRESSIVE -> stringResource(R.string.engine_api)
+    }
+
+    // Downloads started off Wi-Fi with Wi-Fi-only on ask once, then run that
+    // single download with wifiOnly false instead of failing it.
+    fun startOrConfirmWifi(sizeMb: Int, start: () -> Unit) {
+        if (settings.wifiOnlyDownloads && !NetworkStatus.isUnmetered(context)) {
+            pendingCellular = CellularRequest(sizeMb.coerceAtLeast(1), start)
+        } else {
+            start()
+        }
     }
 
     pendingDelete?.let { pack ->
@@ -239,60 +277,29 @@ fun LanguagesScreen(
             onDismiss = { pendingBergamotDelete = null },
         )
     }
-    pendingRouteDelete?.let { route ->
-        val halfMb: (String, String, String, Int) -> Int = { from, to, arch, fallback ->
-            bergamotInstalled.firstOrNull { it.from == from && it.to == to && it.architecture == arch }
-                ?.sizeMb ?: fallback
-        }
-        val (title, body) = when (route) {
-            is ModelRoute.Direct -> {
-                val from = bergamotDisplayName(route.model.from)
-                val to = bergamotDisplayName(route.model.to)
-                val mb = halfMb(route.model.from, route.model.to, route.model.architecture, route.model.sizeMb)
-                stringResource(R.string.delete_bergamot_single_title, from, to) to
-                    stringResource(R.string.delete_bergamot_single_body, from, to, mb)
-            }
-            is ModelRoute.Pivot -> {
-                @Composable
-                fun halfItem(from: String, to: String, arch: String, fallback: Int): String {
-                    val mb = halfMb(from, to, arch, fallback)
-                    return stringResource(
-                        R.string.delete_bergamot_half_item,
-                        bergamotDisplayName(from),
-                        bergamotDisplayName(to),
-                        mb,
-                    )
-                }
-                stringResource(R.string.delete_bergamot_pivot_title, sourceName, targetLabel) to
-                    stringResource(
-                        R.string.delete_bergamot_pivot_body,
-                        halfItem(route.first.from, route.first.to, route.first.architecture, route.first.sizeMb),
-                        halfItem(route.second.from, route.second.to, route.second.architecture, route.second.sizeMb),
-                    )
-            }
-        }
+    pendingRouteDelete?.let { doomed ->
         SerifuConfirmDialog(
-            title = title,
-            text = body,
+            title = stringResource(R.string.pass_delete_active_title),
+            text = stringResource(R.string.pass_delete_active_body, sourceName, targetLabel),
             confirmLabel = stringResource(R.string.delete),
             onConfirm = {
                 coroutineScope.launch {
-                    when (route) {
+                    when (doomed) {
                         is ModelRoute.Direct -> app.bergamotModels.deletePair(
-                            route.model.from,
-                            route.model.to,
-                            route.model.architecture,
+                            doomed.model.from,
+                            doomed.model.to,
+                            doomed.model.architecture,
                         )
                         is ModelRoute.Pivot -> {
                             app.bergamotModels.deletePair(
-                                route.first.from,
-                                route.first.to,
-                                route.first.architecture,
+                                doomed.first.from,
+                                doomed.first.to,
+                                doomed.first.architecture,
                             )
                             app.bergamotModels.deletePair(
-                                route.second.from,
-                                route.second.to,
-                                route.second.architecture,
+                                doomed.second.from,
+                                doomed.second.to,
+                                doomed.second.architecture,
                             )
                         }
                     }
@@ -300,6 +307,18 @@ fun LanguagesScreen(
                 pendingRouteDelete = null
             },
             onDismiss = { pendingRouteDelete = null },
+        )
+    }
+    pendingCellular?.let { request ->
+        SerifuConfirmDialog(
+            title = stringResource(R.string.pass_cellular_title, request.sizeMb),
+            text = stringResource(R.string.pass_cellular_body),
+            confirmLabel = stringResource(R.string.download),
+            onConfirm = {
+                request.start()
+                pendingCellular = null
+            },
+            onDismiss = { pendingCellular = null },
         )
     }
 
@@ -327,14 +346,9 @@ fun LanguagesScreen(
         TopBar(onBack = onBack, title = stringResource(R.string.languages_title))
         Spacer(Modifier.height(12.dp))
 
-        GroupLabel(stringResource(R.string.lang_from_label))
+        GroupLabel(stringResource(R.string.pass_source_language))
         Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        EdgeFadeScroller {
             SourceLanguage.entries.forEach { lang ->
                 Pill(
                     text = lang.englishName,
@@ -349,7 +363,7 @@ fun LanguagesScreen(
         SettingLine(
             label = stringResource(R.string.lang_to_label),
             value = targetLabel,
-            emphasis = true,
+            emphasis = false,
             onClick = { pickingTarget = true },
         )
         SettingLine(
@@ -363,11 +377,12 @@ fun LanguagesScreen(
             label = stringResource(R.string.wifi_only),
             checked = settings.wifiOnlyDownloads,
             onCheckedChange = { checked -> viewModel.update { it.copy(wifiOnlyDownloads = checked) } },
-            subtitle = stringResource(R.string.wifi_subtitle),
         )
         Spacer(Modifier.height(8.dp))
 
         if (!bergamotActive) {
+            val retryCodes = missingNeeded.map { it.code }.toSet().ifEmpty { needed }
+            val retryMb = missingNeeded.sumOf { it.sizeMb }.takeIf { it > 0 } ?: neededMlKitMb
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -379,15 +394,24 @@ fun LanguagesScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "$sourceName \u2192 $targetLabel",
+                                text = "$sourceName → $targetLabel",
                                 style = Serifu.type.body,
                                 color = c.text,
                             )
-                            StatusBadge(text = stringResource(R.string.lang_active_badge))
+                            StatusBadge(
+                                text = stringResource(
+                                    if (mlKitActiveDownloading) {
+                                        R.string.pass_downloading_badge
+                                    } else {
+                                        R.string.lang_active_badge
+                                    },
+                                ),
+                                highlighted = mlKitActiveDownloading,
+                            )
                         }
                         Spacer(Modifier.height(2.dp))
                         val subtitle = when {
-                            downloadingNeeded.isNotEmpty() -> stringResource(R.string.pack_downloading)
+                            mlKitActiveDownloading -> stringResource(R.string.pack_downloading)
                             neededError != null -> neededError.label()
                             missingNeeded.isNotEmpty() -> stringResource(
                                 R.string.lang_model_download_size_approx,
@@ -398,34 +422,48 @@ fun LanguagesScreen(
                         Text(
                             text = subtitle,
                             style = Serifu.type.caption,
-                            color = if (neededError != null || downloadingNeeded.isNotEmpty()) {
-                                c.primaryText
-                            } else {
-                                c.textSecondary
+                            color = when {
+                                neededError != null || mlKitActiveDownloading -> c.primaryText
+                                missingNeeded.isEmpty() -> readyGreen
+                                else -> c.textSecondary
                             },
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    when {
-                        downloadingNeeded.isNotEmpty() -> Pill(
-                            text = stringResource(R.string.download_cancel),
-                            selected = false,
-                            onClick = {
-                                LanguageModelManager.cancelDownload(downloadingNeeded.map { it.code }.toSet())
-                            },
-                        )
-                        neededError != null || missingNeeded.isNotEmpty() -> Pill(
+                    // No Delete on the active card: pack deletes live on the
+                    // Downloaded rows below, so a finished download never
+                    // morphs Cancel into Delete under the finger.
+                    if (neededError != null || missingNeeded.isNotEmpty()) {
+                        Spacer(Modifier.width(12.dp))
+                        Pill(
                             text = stringResource(
                                 if (neededError != null) R.string.download_retry else R.string.download,
                             ),
                             selected = true,
                             onClick = {
-                                LanguageModelManager.startDownload(
-                                    app.appScope,
-                                    missingNeeded.map { it.code }.toSet(),
-                                    settings.wifiOnlyDownloads,
-                                    context,
-                                )
+                                startOrConfirmWifi(retryMb) {
+                                    LanguageModelManager.startDownload(
+                                        app.appScope,
+                                        retryCodes,
+                                        settings.wifiOnlyDownloads,
+                                        context,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
+                if (mlKitActiveDownloading) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            SerifuProgressBar(progress = null)
+                        }
+                        CancelXButton(
+                            onClick = {
+                                LanguageModelManager.cancelDownload(downloadingNeeded.map { it.code }.toSet())
                             },
                         )
                     }
@@ -433,21 +471,6 @@ fun LanguagesScreen(
             }
             Hairline()
         } else {
-            val route = resolvedRoute.route
-            val routeKeys = route?.let { app.bergamotModels.routeStorageKeys(it) }.orEmpty()
-            val routeReady = route != null && routeKeys.isNotEmpty() && routeKeys.all { it in bergamotReadyKeys }
-            val routeDownloading = routeKeys.any { it in bergamotInProgress }
-            val routeAgg = route?.let { app.bergamotModels.routeProgress(it, bergamotProgress, bergamotReadyKeys) }
-            val routeError = routeKeys.firstNotNullOfOrNull { bergamotErrors[it] }
-            val activeLeg = if (route is ModelRoute.Pivot && routeDownloading) {
-                val legs = listOf(route.first, route.second)
-                val idx = routeKeys.indexOfFirst { it in bergamotInProgress || bergamotProgress[it] != null }
-                    .coerceAtLeast(0)
-                idx to legs[idx]
-            } else {
-                null
-            }
-
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -459,76 +482,110 @@ fun LanguagesScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "$sourceName \u2192 $targetLabel",
+                                text = "$sourceName → $targetLabel",
                                 style = Serifu.type.body,
                                 color = c.text,
                             )
-                            StatusBadge(text = stringResource(R.string.lang_active_badge))
+                            StatusBadge(
+                                text = stringResource(
+                                    if (routeDownloading) {
+                                        R.string.pass_downloading_badge
+                                    } else {
+                                        R.string.lang_active_badge
+                                    },
+                                ),
+                                highlighted = routeDownloading,
+                            )
                         }
                         Spacer(Modifier.height(2.dp))
-                        val subtitle = when {
-                            !BergamotNative.available -> stringResource(R.string.engine_bergamot_native_missing)
-                            resolvedRoute.loading -> stringResource(R.string.lang_model_resolving)
-                            route == null -> stringResource(R.string.lang_bergamot_unsupported, sourceName, targetLabel)
-                            routeDownloading && activeLeg != null -> {
-                                val (idx, leg) = activeLeg
-                                val downMb = routeAgg?.downloadedBytes?.div(1024L * 1024L)?.toInt() ?: 0
-                                val totalMb = routeAgg?.let {
-                                    ((it.totalBytes + 512L * 1024L) / (1024L * 1024L)).toInt().coerceAtLeast(1)
-                                } ?: route?.sizeMb ?: 1
-                                val legName = "${bergamotDisplayName(leg.from)} \u2192 ${bergamotDisplayName(leg.to)}"
-                                stringResource(
-                                    R.string.lang_model_pivot_progress,
-                                    idx + 1,
-                                    2,
-                                    legName,
-                                    "$downMb / $totalMb MB",
-                                )
-                            }
-                            routeDownloading -> stringResource(R.string.pack_downloading)
-                            routeError != null -> routeError.label()
-                            routeReady -> stringResource(R.string.lang_model_on_phone, route.sizeMb)
-                            route is ModelRoute.Pivot -> stringResource(
-                                R.string.lang_model_pivot_download_size,
-                                route.sizeMb,
+                        when {
+                            !BergamotNative.available -> Text(
+                                text = stringResource(R.string.engine_bergamot_native_missing),
+                                style = Serifu.type.caption,
+                                color = c.primaryText,
                             )
-                            else -> stringResource(R.string.lang_model_download_size, route.sizeMb)
+                            resolvedRoute.loading -> Text(
+                                text = stringResource(R.string.lang_model_resolving),
+                                style = Serifu.type.caption,
+                                color = c.textSecondary,
+                            )
+                            route == null -> Text(
+                                text = stringResource(R.string.lang_bergamot_unsupported, sourceName, targetLabel),
+                                style = Serifu.type.caption,
+                                color = c.primaryText,
+                            )
+                            routeDownloading -> {
+                                val agg = routeAgg
+                                if (agg != null && agg.totalBytes > 0L) {
+                                    val downMb = (agg.downloadedBytes / (1024L * 1024L)).toInt()
+                                    val totalMb = ((agg.totalBytes + 512L * 1024L) / (1024L * 1024L)).toInt().coerceAtLeast(1)
+                                    val pct = ((agg.downloadedBytes * 100L) / agg.totalBytes).toInt().coerceIn(0, 100)
+                                    Text(
+                                        text = stringResource(R.string.pass_progress_bytes, downMb, totalMb, pct),
+                                        style = Serifu.type.monoSmall,
+                                        color = c.primaryText,
+                                    )
+                                } else {
+                                    Text(
+                                        text = stringResource(R.string.pack_downloading),
+                                        style = Serifu.type.caption,
+                                        color = c.primaryText,
+                                    )
+                                }
+                            }
+                            routeError != null -> Text(
+                                text = routeError.label(),
+                                style = Serifu.type.caption,
+                                color = c.primaryText,
+                            )
+                            routeReady -> Text(
+                                text = stringResource(R.string.lang_model_on_phone, routeOnPhoneMb),
+                                style = Serifu.type.caption,
+                                color = readyGreen,
+                            )
+                            route is ModelRoute.Pivot -> Text(
+                                text = stringResource(R.string.lang_model_pivot_download_size, route.sizeMb),
+                                style = Serifu.type.caption,
+                                color = c.textSecondary,
+                            )
+                            else -> Text(
+                                text = stringResource(R.string.lang_model_download_size, route.sizeMb),
+                                style = Serifu.type.caption,
+                                color = c.textSecondary,
+                            )
                         }
-                        Text(
-                            text = subtitle,
-                            style = Serifu.type.caption,
-                            color = if (routeError != null || routeDownloading) c.primaryText else c.textSecondary,
-                        )
                     }
-                    if (BergamotNative.available && route != null) {
+                    // Cancel lives on the progress line below, Delete on the
+                    // title row: the two never share a hit target, so a
+                    // download finishing mid-tap cannot become a delete.
+                    if (BergamotNative.available && route != null && !routeDownloading) {
                         Spacer(Modifier.width(12.dp))
                         when {
-                            routeDownloading -> Pill(
-                                text = stringResource(R.string.download_cancel),
-                                selected = false,
-                                onClick = { app.bergamotModels.cancelRouteDownload(route) },
-                            )
-                            routeReady -> Pill(
-                                text = stringResource(R.string.delete),
-                                selected = false,
+                            routeReady -> TrashButton(
                                 onClick = { pendingRouteDelete = route },
+                                contentDescription = stringResource(R.string.delete),
+                                tint = c.primaryText,
                             )
                             routeError != null -> Pill(
                                 text = stringResource(R.string.download_retry),
                                 selected = true,
                                 onClick = {
-                                    app.bergamotModels.startDownloadRoute(app.appScope, route, settings.wifiOnlyDownloads)
+                                    startOrConfirmWifi(route.sizeMb) {
+                                        app.bergamotModels.startDownloadRoute(app.appScope, route, settings.wifiOnlyDownloads)
+                                    }
                                 },
                             )
                             else -> Pill(
                                 text = stringResource(R.string.download),
                                 selected = true,
                                 onClick = {
-                                    app.bergamotModels.startDownloadRoute(app.appScope, route, settings.wifiOnlyDownloads)
+                                    startOrConfirmWifi(route.sizeMb) {
+                                        app.bergamotModels.startDownloadRoute(app.appScope, route, settings.wifiOnlyDownloads)
+                                    }
                                 },
                             )
                         }
-                    } else if (!resolvedRoute.loading && route == null) {
+                    } else if (BergamotNative.available && !resolvedRoute.loading && route == null) {
                         Spacer(Modifier.width(12.dp))
                         Pill(
                             text = stringResource(R.string.lang_switch_to_mlkit),
@@ -539,18 +596,28 @@ fun LanguagesScreen(
                 }
                 if (resolvedRoute.loading || routeDownloading) {
                     Spacer(Modifier.height(10.dp))
-                    val fraction = routeAgg?.takeIf { it.totalBytes > 0L }?.let {
-                        (it.downloadedBytes.toFloat() / it.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            val fraction = routeAgg?.takeIf { it.totalBytes > 0L }?.let {
+                                (it.downloadedBytes.toFloat() / it.totalBytes.toFloat()).coerceIn(0f, 1f)
+                            }
+                            SerifuProgressBar(progress = if (routeDownloading) fraction else null)
+                        }
+                        if (routeDownloading && route != null) {
+                            CancelXButton(onClick = { app.bergamotModels.cancelRouteDownload(route) })
+                        }
                     }
-                    SerifuProgressBar(progress = if (routeDownloading) fraction else null)
                 }
                 if (settings.quality != QualityMode.BEST_ONLY) {
                     Spacer(Modifier.height(8.dp))
-                    Hairline()
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val fallbackReady = missingNeeded.isEmpty() && downloadingNeeded.isEmpty() && neededError == null
                         val fallbackSubtitle = when {
                             downloadingNeeded.isNotEmpty() -> stringResource(R.string.lang_fallback_downloading)
                             neededError != null -> neededError.label()
@@ -563,30 +630,43 @@ fun LanguagesScreen(
                         Text(
                             text = fallbackSubtitle,
                             style = Serifu.type.caption,
-                            color = c.textSecondary,
+                            color = when {
+                                fallbackReady -> readyGreen
+                                missingNeeded.isNotEmpty() -> c.textSecondary
+                                else -> c.primaryText
+                            },
                             modifier = Modifier.weight(1f),
                         )
                         when {
-                            downloadingNeeded.isNotEmpty() -> Pill(
-                                text = stringResource(R.string.download_cancel),
-                                selected = false,
-                                onClick = {
-                                    LanguageModelManager.cancelDownload(
-                                        downloadingNeeded.map { it.code }.toSet(),
-                                    )
-                                },
+                            downloadingNeeded.isNotEmpty() -> Icon(
+                                painter = painterResource(SerifuIcons.Close),
+                                contentDescription = stringResource(R.string.download_cancel),
+                                tint = c.textSecondary,
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .size(20.dp)
+                                    .clickable {
+                                        LanguageModelManager.cancelDownload(
+                                            downloadingNeeded.map { it.code }.toSet(),
+                                        )
+                                    },
                             )
-                            missingNeeded.isNotEmpty() -> Pill(
-                                text = stringResource(R.string.lang_fallback_download_action),
-                                selected = true,
-                                onClick = {
-                                    LanguageModelManager.startDownload(
-                                        app.appScope,
-                                        missingNeeded.map { it.code }.toSet(),
-                                        settings.wifiOnlyDownloads,
-                                        context,
-                                    )
-                                },
+                            missingNeeded.isNotEmpty() -> Text(
+                                text = stringResource(R.string.download),
+                                style = Serifu.type.caption.copy(fontWeight = FontWeight.Bold),
+                                color = c.text,
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .clickable {
+                                        startOrConfirmWifi(missingNeeded.sumOf { it.sizeMb }) {
+                                            LanguageModelManager.startDownload(
+                                                app.appScope,
+                                                missingNeeded.map { it.code }.toSet(),
+                                                settings.wifiOnlyDownloads,
+                                                context,
+                                            )
+                                        }
+                                    },
                             )
                         }
                     }
@@ -595,37 +675,50 @@ fun LanguagesScreen(
             Hairline()
         }
 
-        if (bergamotInstalled.isNotEmpty() || installedMlKitPacks.isNotEmpty()) {
+        // The active Bergamot route already has its own Delete above: keep its
+        // legs out of this list so the pair never shows twice. ML Kit packs
+        // keep their single per-pack Delete here in both modes, since the
+        // active card deliberately has no Delete slot.
+        val activeBergamotKeys = if (bergamotActive) routeKeys.toSet() else emptySet()
+        val shownBergamot = bergamotInstalled.filter { model ->
+            app.bergamotModels.storageKey(model.from, model.to, model.architecture) !in activeBergamotKeys
+        }
+        val shownMlKit = installedMlKitPacks
+        val storageCounts = when {
+            bergamotInstalled.isNotEmpty() && installedMlKitPacks.isNotEmpty() -> stringResource(
+                R.string.pass_storage_both,
+                bergamotInstalled.size,
+                installedMlKitPacks.size,
+            )
+            bergamotInstalled.isNotEmpty() -> stringResource(
+                R.string.pass_storage_bergamot,
+                bergamotInstalled.size,
+            )
+            installedMlKitPacks.isNotEmpty() -> stringResource(
+                R.string.pass_storage_mlkit,
+                installedMlKitPacks.size,
+            )
+            else -> null
+        }
+
+        if (storageCounts != null) {
             Spacer(Modifier.height(16.dp))
             GroupLabel(stringResource(R.string.lang_downloaded_title))
             Spacer(Modifier.height(4.dp))
-            val storageHeader = when {
-                bergamotInstalled.isNotEmpty() && installedMlKitPacks.isNotEmpty() ->
-                    pluralStringResource(
-                        R.plurals.lang_storage_mixed,
-                        installedMlKitPacks.size,
-                        bergamotOnPhoneMb,
-                        installedMlKitPacks.size,
-                    )
-                bergamotInstalled.isNotEmpty() -> stringResource(
-                    R.string.lang_storage_bergamot_only,
-                    bergamotOnPhoneMb,
-                )
-                else -> pluralStringResource(
-                    R.plurals.lang_storage_mlkit_only,
-                    installedMlKitPacks.size,
-                    installedMlKitPacks.size,
-                    installedMlKitMb,
-                )
-            }
             Text(
-                text = storageHeader,
-                style = Serifu.type.monoSmall,
+                text = stringResource(
+                    R.string.pass_storage_summary,
+                    bergamotOnPhoneMb + installedMlKitMb,
+                    storageCounts,
+                ),
+                style = Serifu.type.caption,
                 color = c.textSecondary,
             )
             Spacer(Modifier.height(6.dp))
-            Hairline()
-            bergamotInstalled.forEach { model ->
+            if (shownBergamot.isNotEmpty() || shownMlKit.isNotEmpty()) {
+                Hairline()
+            }
+            shownBergamot.forEach { model ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -652,20 +745,18 @@ fun LanguagesScreen(
                                 },
                                 model.sizeMb,
                             ),
-                            style = Serifu.type.monoSmall,
+                            style = Serifu.type.caption,
                             color = c.textSecondary,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Pill(
-                        text = stringResource(R.string.delete),
-                        selected = false,
+                    TrashButton(
                         onClick = { pendingBergamotDelete = model },
+                        contentDescription = stringResource(R.string.delete),
                     )
                 }
                 Hairline()
             }
-            installedMlKitPacks.forEach { pack ->
+            shownMlKit.forEach { pack ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -678,22 +769,20 @@ fun LanguagesScreen(
                             text = if (pack.nativeName == pack.name) {
                                 pack.name
                             } else {
-                                "${pack.name} \u00B7 ${pack.nativeName}"
+                                "${pack.name} · ${pack.nativeName}"
                             },
                             style = Serifu.type.body,
                             color = c.text,
                         )
                         Text(
                             text = stringResource(R.string.lang_downloaded_mlkit_meta, pack.sizeMb),
-                            style = Serifu.type.monoSmall,
+                            style = Serifu.type.caption,
                             color = c.textSecondary,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Pill(
-                        text = stringResource(R.string.delete),
-                        selected = false,
+                    TrashButton(
                         onClick = { pendingDelete = pack },
+                        contentDescription = stringResource(R.string.delete),
                     )
                 }
                 Hairline()
@@ -769,12 +858,7 @@ private fun TargetLanguageSheet(
             )
             if (query.isBlank()) {
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                EdgeFadeScroller {
                     chips.forEach { pack ->
                         Pill(
                             text = pack.name,
@@ -818,9 +902,17 @@ fun ReadersScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
     val apps = rememberLaunchableApps()
     var query by remember { mutableStateOf("") }
     val c = Serifu.colors
-    val shown = apps.filter {
-        query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
-    }.sortedWith(compareByDescending<LaunchableApp> { it.packageName in KnownReaders.packages }.thenBy { it.label.lowercase() })
+    val shown = remember(apps, query) {
+        val pool = if (query.isBlank()) {
+            apps.filterNot { isDenylistedReader(it.packageName) }
+        } else {
+            apps
+        }
+        pool.filter {
+            query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
+        }.sortedWith(compareByDescending<LaunchableApp> { it.packageName in KnownReaders.packages }.thenBy { it.label.lowercase() })
+    }
+    val nameCounts = remember(shown) { shown.groupingBy { it.label }.eachCount() }
 
     Column(
         Modifier
@@ -838,11 +930,37 @@ fun ReadersScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
             color = c.textSecondary,
         )
         Spacer(Modifier.height(14.dp))
-        SerifuTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = stringResource(R.string.find_app),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = SearchGlyph,
+                contentDescription = null,
+                tint = c.muted,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f)) {
+                SerifuTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = stringResource(R.string.find_app),
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(
+                                    painter = painterResource(SerifuIcons.Close),
+                                    contentDescription = stringResource(R.string.close),
+                                    tint = c.textSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    } else null,
+                )
+            }
+        }
 
         SectionTitle(stringResource(R.string.installed_apps))
         if (shown.isEmpty()) {
@@ -875,7 +993,9 @@ fun ReadersScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
                 )
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                     Text(app.label, style = Serifu.type.body, color = c.text)
-                    Text(app.packageName, style = Serifu.type.monoTiny, color = c.textSecondary)
+                    if ((nameCounts[app.label] ?: 0) > 1) {
+                        Text(app.packageName, style = Serifu.type.caption, color = c.textSecondary)
+                    }
                 }
                 SerifuSwitch(checked = selected)
             }
@@ -890,6 +1010,12 @@ fun LetteringScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val c = Serifu.colors
     val sampleFont = SerifuFonts.lettering(settings.letteringFont)
+    val sfxFont = SerifuFonts.sfx()
+    val capsAware: (String) -> String = { raw ->
+        if (settings.classicCaps && settings.targetLanguage == "en") raw.uppercase() else raw
+    }
+    val smallSample = capsAware(stringResource(R.string.pass_lettering_small))
+    val largeSample = capsAware(stringResource(R.string.pass_lettering_large))
 
     Column(
         Modifier
@@ -902,27 +1028,53 @@ fun LetteringScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
         TopBar(onBack = onBack, title = stringResource(R.string.lettering_title))
         Spacer(Modifier.height(8.dp))
 
-        // Manga Speech Bubble Preview
+        // Min-size and max-size bubbles with short manga dialogue, plus a
+        // sample SFX tag set in the SFX face.
         MangaPanel(
             containerColor = LightPalette.bg,
             borderColor = LightPalette.text.copy(alpha = 0.85f),
         ) {
             SpeechBubblePreview(
-                text = if (settings.classicCaps && settings.targetLanguage == "en") {
-                    stringResource(R.string.lettering_sample).uppercase()
-                } else {
-                    stringResource(R.string.lettering_sample)
-                },
+                text = smallSample,
                 fontFamily = sampleFont,
-                fontLabel = "${settings.letteringFont.fullName} · ${settings.minFontSp}-${settings.maxFontSp} sp",
+                modifier = Modifier.graphicsLayer {
+                    scaleX = 0.78f
+                    scaleY = 0.78f
+                },
+                fontLabel = stringResource(R.string.min_size, settings.minFontSp),
             )
+            SpeechBubblePreview(
+                text = largeSample,
+                fontFamily = sampleFont,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = 1.08f
+                    scaleY = 1.08f
+                },
+                fontLabel = stringResource(R.string.max_size, settings.maxFontSp),
+            )
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(LightPalette.surface)
+                    .border(1.5.dp, LightPalette.text, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.pass_sfx_sample),
+                    fontFamily = sfxFont,
+                    fontSize = 20.sp,
+                    color = LightPalette.text,
+                )
+            }
         }
 
         SectionTitle(stringResource(R.string.font_label))
         Spacer(Modifier.height(8.dp))
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             LetteringFont.entries.forEach { font ->
                 Pill(
@@ -934,7 +1086,7 @@ fun LetteringScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
         }
         if (settings.letteringFont == LetteringFont.PATRICK_HAND) {
             Text(
-                stringResource(R.string.patrick_note),
+                stringResource(R.string.pass_patrick_note),
                 style = Serifu.type.caption,
                 color = c.textSecondary,
                 modifier = Modifier.padding(top = 8.dp),
@@ -949,7 +1101,34 @@ fun LetteringScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
             subtitle = stringResource(R.string.caps_subtitle),
         )
 
-        SectionTitle(stringResource(R.string.font_size_range))
+        Spacer(Modifier.height(28.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.font_size_range).uppercase(),
+                style = Serifu.type.overline,
+                color = c.textSecondary,
+                modifier = Modifier.weight(1f),
+            )
+            if (settings.minFontSp != Tuning.MIN_FONT_SP_DEFAULT || settings.maxFontSp != Tuning.MAX_FONT_SP_DEFAULT) {
+                Text(
+                    text = stringResource(R.string.pass_reset),
+                    style = Serifu.type.caption,
+                    color = c.textSecondary,
+                    modifier = Modifier.clickable {
+                        viewModel.update {
+                            it.copy(
+                                minFontSp = Tuning.MIN_FONT_SP_DEFAULT,
+                                maxFontSp = Tuning.MAX_FONT_SP_DEFAULT,
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
         SerifuSlider(
             label = stringResource(R.string.font_size_min),
             valueText = stringResource(R.string.min_size, settings.minFontSp),
@@ -969,15 +1148,18 @@ fun LetteringScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
 
         SectionTitle(stringResource(R.string.sfx_label))
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SfxMode.entries.forEach { mode ->
-                Pill(
-                    text = mode.label,
-                    selected = settings.sfxMode == mode,
-                    onClick = { viewModel.update { it.copy(sfxMode = mode) } },
-                )
-            }
-        }
+        SettingsSegmentedControl(
+            titles = SfxMode.entries.map { it.label },
+            descriptions = null,
+            selectedIndex = SfxMode.entries.indexOf(settings.sfxMode).coerceAtLeast(0),
+            onSelect = { index -> viewModel.update { it.copy(sfxMode = SfxMode.entries[index]) } },
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.pass_sfx_explainer),
+            style = Serifu.type.caption,
+            color = c.textSecondary,
+        )
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -995,54 +1177,74 @@ fun BehaviourScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = Serifu.margin),
     ) {
-        TopBar(onBack = onBack, title = stringResource(R.string.behaviour_title))
+        TopBar(onBack = onBack, title = stringResource(R.string.pass_behavior_title))
 
         SectionTitle(stringResource(R.string.behaviour_group_translation))
         SerifuSlider(
             label = stringResource(R.string.settle_debounce),
-            valueText = stringResource(R.string.settle_label, settings.settleDelayMs),
+            valueText = stringResource(R.string.pass_ms_value, settings.settleDelayMs),
             value = settings.settleDelayMs.toFloat(),
             range = Tuning.SETTLE_DELAY_MIN_MS.toFloat()..Tuning.SETTLE_DELAY_MAX_MS.toFloat(),
             steps = (Tuning.SETTLE_DELAY_MAX_MS - Tuning.SETTLE_DELAY_MIN_MS) / Tuning.SETTLE_DELAY_STEP_MS - 1,
             onChange = { value -> viewModel.update { it.copy(settleDelayMs = Tuning.snapSettleDelay(value.toInt())) } },
-            subtitle = stringResource(R.string.settle_subtitle),
+            subtitle = stringResource(R.string.pass_settle_subtitle),
         )
-        SwitchLine(
-            label = stringResource(R.string.honorifics),
-            checked = settings.keepHonorifics,
-            onCheckedChange = { checked -> viewModel.update { it.copy(keepHonorifics = checked) } },
-            subtitle = stringResource(R.string.honorifics_subtitle),
+        SliderEndpoints(
+            start = stringResource(R.string.pass_ms_value, Tuning.SETTLE_DELAY_MIN_MS),
+            end = stringResource(R.string.pass_ms_value, Tuning.SETTLE_DELAY_MAX_MS),
         )
+        val honorificsEnabled = settings.sourceLanguage == SourceLanguage.JA
+        Box(Modifier.alpha(if (honorificsEnabled) 1f else 0.38f)) {
+            SwitchLine(
+                label = stringResource(R.string.honorifics),
+                checked = settings.keepHonorifics,
+                onCheckedChange = { checked ->
+                    if (honorificsEnabled) viewModel.update { it.copy(keepHonorifics = checked) }
+                },
+                subtitle = stringResource(R.string.pass_honorifics_subtitle),
+            )
+        }
         SwitchLine(
             label = stringResource(R.string.skip_latin),
             checked = settings.skipLatinText,
             onCheckedChange = { checked -> viewModel.update { it.copy(skipLatinText = checked) } },
-            subtitle = stringResource(R.string.skip_latin_subtitle),
+            subtitle = stringResource(R.string.pass_skip_latin_subtitle),
         )
 
         SectionTitle(stringResource(R.string.behaviour_group_pill))
         GroupLabel(stringResource(R.string.pill_edge_label))
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            PillSide.entries.forEach { side ->
-                Pill(
-                    text = stringResource(
-                        if (side == PillSide.START) R.string.pill_edge_left else R.string.pill_edge_right,
-                    ),
-                    selected = settings.pillSide == side,
-                    onClick = { viewModel.update { it.copy(pillSide = side) } },
+        SettingsSegmentedControl(
+            titles = listOf(
+                stringResource(R.string.pill_edge_left),
+                stringResource(R.string.pill_edge_right),
+            ),
+            descriptions = null,
+            selectedIndex = if (settings.pillSide == PillSide.START) 0 else 1,
+            onSelect = { index ->
+                viewModel.update { it.copy(pillSide = if (index == 0) PillSide.START else PillSide.END) }
+            },
+        )
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f)) {
+                SerifuSlider(
+                    label = stringResource(R.string.pill_opacity),
+                    valueText = stringResource(R.string.pass_pct_value, (settings.pillIdleAlpha * 100).toInt()),
+                    value = settings.pillIdleAlpha,
+                    range = Tuning.PILL_IDLE_ALPHA_MIN..Tuning.PILL_IDLE_ALPHA_MAX,
+                    steps = 6,
+                    onChange = { value -> viewModel.update { it.copy(pillIdleAlpha = value) } },
                 )
             }
+            PillSwatch(alpha = settings.pillIdleAlpha)
         }
-        Spacer(Modifier.height(14.dp))
-        SerifuSlider(
-            label = stringResource(R.string.pill_opacity),
-            valueText = stringResource(R.string.pill_alpha, (settings.pillIdleAlpha * 100).toInt()),
-            value = settings.pillIdleAlpha,
-            range = Tuning.PILL_IDLE_ALPHA_MIN..Tuning.PILL_IDLE_ALPHA_MAX,
-            steps = 6,
-            onChange = { value -> viewModel.update { it.copy(pillIdleAlpha = value) } },
-            subtitle = stringResource(R.string.pill_opacity_subtitle),
+        SliderEndpoints(
+            start = stringResource(R.string.pass_pct_value, (Tuning.PILL_IDLE_ALPHA_MIN * 100).toInt()),
+            end = stringResource(R.string.pass_pct_value, (Tuning.PILL_IDLE_ALPHA_MAX * 100).toInt()),
         )
         SwitchLine(
             label = stringResource(R.string.haptics),
@@ -1062,10 +1264,26 @@ fun EngineScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val c = Serifu.colors
+    val readyGreen = readyGreen()
     // Engine owns mode, on-device choice, and AI provider only. All downloads,
     // deletes, and installed-model lists live on Languages.
     val usingApi = settings.activeEngine.usesApi
     val showOnDevice = settings.quality != QualityMode.BEST_ONLY
+
+    val sourceName = settings.sourceLanguage.englishName
+    val targetLabel = targetName(settings.targetLanguage)
+    val onDeviceName = stringResource(
+        if (settings.onDeviceEngine == OnDeviceEngine.BERGAMOT) {
+            R.string.engine_name_bergamot
+        } else {
+            R.string.engine_name_mlkit
+        },
+    )
+    val engineName = when (settings.quality) {
+        QualityMode.BEST_ONLY -> settings.aiModel.trim().ifBlank { stringResource(R.string.pass_engine_ai_engine) }
+        QualityMode.BEST_PROGRESSIVE -> stringResource(R.string.pass_engine_hybrid_engine, onDeviceName)
+        QualityMode.FAST -> onDeviceName
+    }
 
     Column(
         Modifier
@@ -1076,86 +1294,66 @@ fun EngineScreen(
             .padding(horizontal = Serifu.margin),
     ) {
         TopBar(onBack = onBack, title = stringResource(R.string.engine_title))
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.engine_body),
-            style = Serifu.type.bodySecondary,
-            color = c.textSecondary,
-        )
 
         SectionTitle(stringResource(R.string.engine_section_mode))
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Pill(
-                text = stringResource(R.string.engine_mode_on_device),
-                selected = settings.quality == QualityMode.FAST,
-                onClick = { viewModel.update { it.copy(quality = QualityMode.FAST) } },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Pill(
-                text = stringResource(R.string.engine_mode_progressive),
-                selected = settings.quality == QualityMode.BEST_PROGRESSIVE,
-                onClick = { viewModel.update { it.copy(quality = QualityMode.BEST_PROGRESSIVE) } },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Pill(
-                text = stringResource(R.string.engine_mode_ai_only),
-                selected = settings.quality == QualityMode.BEST_ONLY,
-                onClick = { viewModel.update { it.copy(quality = QualityMode.BEST_ONLY) } },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        SettingsSegmentedControl(
+            titles = listOf(
+                stringResource(R.string.engine_mode_on_device),
+                stringResource(R.string.engine_mode_progressive),
+                stringResource(R.string.engine_mode_ai_only),
+            ),
+            descriptions = listOf(
+                stringResource(R.string.pass_mode_ondevice_desc),
+                stringResource(R.string.pass_mode_progressive_desc),
+                stringResource(R.string.pass_mode_aionly_desc),
+            ),
+            selectedIndex = when (settings.quality) {
+                QualityMode.FAST -> 0
+                QualityMode.BEST_PROGRESSIVE -> 1
+                QualityMode.BEST_ONLY -> 2
+            },
+            onSelect = { index ->
+                viewModel.update {
+                    it.copy(
+                        quality = when (index) {
+                            0 -> QualityMode.FAST
+                            1 -> QualityMode.BEST_PROGRESSIVE
+                            else -> QualityMode.BEST_ONLY
+                        },
+                    )
+                }
+            },
+        )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = stringResource(
-                when (settings.quality) {
-                    QualityMode.FAST -> R.string.engine_mode_on_device_desc
-                    QualityMode.BEST_PROGRESSIVE -> R.string.engine_mode_progressive_desc
-                    QualityMode.BEST_ONLY -> R.string.engine_mode_ai_only_desc
-                },
-            ),
+            text = stringResource(R.string.pass_engine_saved_caption, sourceName, targetLabel, engineName),
             style = Serifu.type.caption,
-            color = c.textSecondary,
+            color = readyGreen,
         )
 
         if (showOnDevice) {
             SectionTitle(stringResource(R.string.engine_section_on_device))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Pill(
-                    text = stringResource(R.string.engine_name_bergamot),
-                    selected = settings.onDeviceEngine == OnDeviceEngine.BERGAMOT,
-                    onClick = { viewModel.update { it.copy(onDeviceEngine = OnDeviceEngine.BERGAMOT) } },
-                    modifier = Modifier.weight(1f),
-                )
-                Pill(
-                    text = stringResource(R.string.engine_name_mlkit),
-                    selected = settings.onDeviceEngine == OnDeviceEngine.MLKIT,
-                    onClick = { viewModel.update { it.copy(onDeviceEngine = OnDeviceEngine.MLKIT) } },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(
-                    when (settings.onDeviceEngine) {
-                        OnDeviceEngine.BERGAMOT -> R.string.engine_bergamot_desc
-                        OnDeviceEngine.MLKIT -> R.string.engine_mlkit_desc
-                    },
+            SettingsSegmentedControl(
+                titles = listOf(
+                    stringResource(R.string.engine_name_bergamot),
+                    stringResource(R.string.engine_name_mlkit),
                 ),
-                style = Serifu.type.caption,
-                color = c.textSecondary,
+                descriptions = listOf(
+                    stringResource(R.string.pass_bergamot_tradeoff),
+                    stringResource(R.string.pass_mlkit_tradeoff),
+                ),
+                selectedIndex = if (settings.onDeviceEngine == OnDeviceEngine.BERGAMOT) 0 else 1,
+                onSelect = { index ->
+                    viewModel.update {
+                        it.copy(
+                            onDeviceEngine = if (index == 0) OnDeviceEngine.BERGAMOT else OnDeviceEngine.MLKIT,
+                        )
+                    }
+                },
             )
         }
 
         if (usingApi) {
-            SectionTitle(stringResource(R.string.engine_section_ai))
-            Spacer(Modifier.height(12.dp))
-
             var keyFocus by remember { mutableStateOf(false) }
             var modelFocus by remember { mutableStateOf(false) }
             var endpointFocus by remember { mutableStateOf(false) }
@@ -1196,13 +1394,126 @@ fun EngineScreen(
             }
 
             val preset = ApiPreset.detect(localEndpoint)
+            val keyMissing = preset.requiresApiKey && localKey.isBlank()
+
+            SectionTitle(stringResource(R.string.engine_section_ai))
+            if (keyMissing) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(SerifuIcons.Warning),
+                        contentDescription = null,
+                        tint = c.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.pass_api_key_required),
+                        style = Serifu.type.caption.copy(fontWeight = FontWeight.Bold),
+                        color = c.primaryText,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            var showCustomEndpoint by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(preset) {
+                if (preset == ApiPreset.CUSTOM || preset == ApiPreset.LOCAL) showCustomEndpoint = true
+            }
+            SettingLine(
+                label = stringResource(R.string.engine_api_custom_endpoint_toggle),
+                value = probeBaseHost(localEndpoint),
+                showChevron = true,
+                onClick = { showCustomEndpoint = !showCustomEndpoint },
+            )
+            if (showCustomEndpoint) {
+                Spacer(Modifier.height(10.dp))
+                GroupLabel(stringResource(R.string.ai_endpoint_label))
+                Spacer(Modifier.height(4.dp))
+                SerifuTextField(
+                    value = localEndpoint,
+                    onValueChange = { localEndpoint = it },
+                    placeholder = stringResource(R.string.ai_endpoint_placeholder),
+                    modifier = Modifier.onFocusChanged { endpointFocus = it.isFocused },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                        autoCorrectEnabled = false,
+                    ),
+                    trailingIcon = if (localEndpoint.isNotEmpty()) {
+                        {
+                            IconButton(onClick = {
+                                localEndpoint = ""
+                                viewModel.update { it.copy(aiEndpoint = "") }
+                            }) {
+                                Icon(
+                                    painter = painterResource(SerifuIcons.Close),
+                                    contentDescription = stringResource(R.string.cd_clear_endpoint),
+                                    tint = c.textSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    } else null,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+
+            GroupLabel(stringResource(R.string.ai_api_key_label))
+            Spacer(Modifier.height(4.dp))
+            SerifuTextField(
+                value = localKey,
+                onValueChange = { localKey = it },
+                placeholder = stringResource(
+                    if (preset.requiresApiKey) {
+                        R.string.pass_key_placeholder_cloud
+                    } else {
+                        R.string.pass_key_placeholder_local
+                    },
+                ),
+                modifier = Modifier.onFocusChanged { keyFocus = it.isFocused },
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Next,
+                    autoCorrectEnabled = false,
+                ),
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (localKey.isNotEmpty()) {
+                            IconButton(onClick = {
+                                localKey = ""
+                                viewModel.update { it.copy(aiApiKey = "") }
+                            }) {
+                                Icon(
+                                    painter = painterResource(SerifuIcons.Close),
+                                    contentDescription = stringResource(R.string.cd_clear_key),
+                                    tint = c.textSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                painter = painterResource(if (showPassword) SerifuIcons.EyeOff else SerifuIcons.Eye),
+                                contentDescription = stringResource(
+                                    if (showPassword) R.string.cd_hide_key else R.string.cd_show_key,
+                                ),
+                                tint = c.textSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                },
+            )
+            Spacer(Modifier.height(10.dp))
+
             GroupLabel(stringResource(R.string.engine_api_presets_label))
             Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Pill(
                     text = stringResource(R.string.engine_api_preset_openai),
@@ -1246,100 +1557,6 @@ fun EngineScreen(
                     color = c.textSecondary,
                 )
             }
-            var showCustomEndpoint by rememberSaveable { mutableStateOf(false) }
-            LaunchedEffect(preset) {
-                if (preset == ApiPreset.CUSTOM || preset == ApiPreset.LOCAL) showCustomEndpoint = true
-            }
-            Spacer(Modifier.height(8.dp))
-
-            SettingLine(
-                label = stringResource(R.string.engine_api_custom_endpoint_toggle),
-                value = stringResource(
-                    if (showCustomEndpoint) R.string.disclosure_hide else R.string.disclosure_show,
-                ),
-                showChevron = false,
-                onClick = { showCustomEndpoint = !showCustomEndpoint },
-            )
-            if (showCustomEndpoint) {
-                Spacer(Modifier.height(10.dp))
-                GroupLabel(stringResource(R.string.ai_endpoint_label))
-                Spacer(Modifier.height(4.dp))
-                SerifuTextField(
-                    value = localEndpoint,
-                    onValueChange = { localEndpoint = it },
-                    placeholder = stringResource(R.string.ai_endpoint_placeholder),
-                    modifier = Modifier.onFocusChanged { endpointFocus = it.isFocused },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Done,
-                        autoCorrectEnabled = false,
-                    ),
-                    trailingIcon = if (localEndpoint.isNotEmpty()) {
-                        {
-                            IconButton(onClick = {
-                                localEndpoint = ""
-                                viewModel.update { it.copy(aiEndpoint = "") }
-                            }) {
-                                Icon(
-                                    painter = painterResource(SerifuIcons.Close),
-                                    contentDescription = stringResource(R.string.cd_clear_endpoint),
-                                    tint = c.textSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    } else null,
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-
-            GroupLabel(stringResource(R.string.ai_api_key_label))
-            Spacer(Modifier.height(4.dp))
-            SerifuTextField(
-                value = localKey,
-                onValueChange = { localKey = it },
-                placeholder = stringResource(R.string.ai_api_key_placeholder),
-                modifier = Modifier.onFocusChanged { keyFocus = it.isFocused },
-                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Next,
-                    autoCorrectEnabled = false,
-                ),
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (localKey.isNotEmpty()) {
-                            IconButton(onClick = {
-                                localKey = ""
-                                viewModel.update { it.copy(aiApiKey = "") }
-                            }) {
-                                Icon(
-                                    painter = painterResource(SerifuIcons.Close),
-                                    contentDescription = stringResource(R.string.cd_clear_key),
-                                    tint = c.textSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                        IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(
-                                painter = painterResource(if (showPassword) SerifuIcons.EyeOff else SerifuIcons.Eye),
-                                contentDescription = stringResource(
-                                    if (showPassword) R.string.cd_hide_key else R.string.cd_show_key,
-                                ),
-                                tint = c.textSecondary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                },
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = stringResource(R.string.ai_api_key_caption),
-                style = Serifu.type.caption,
-                color = c.textSecondary,
-            )
             Spacer(Modifier.height(10.dp))
 
             GroupLabel(stringResource(R.string.ai_model_label))
@@ -1372,14 +1589,66 @@ fun EngineScreen(
             )
             Spacer(Modifier.height(10.dp))
 
+            var probing by remember { mutableStateOf(false) }
+            var probeResult by remember { mutableStateOf<EngineProbeResult?>(null) }
+            val probeScope = rememberCoroutineScope()
+            ActionButton(
+                text = stringResource(R.string.pass_test_connection),
+                onClick = {
+                    probeScope.launch {
+                        probing = true
+                        probeResult = null
+                        probeResult = probeEngineConnection(localEndpoint, localKey, localModel)
+                        probing = false
+                    }
+                },
+                style = ActionStyle.Ghost,
+            )
+            Spacer(Modifier.height(6.dp))
+            when {
+                probing -> Text(
+                    text = stringResource(R.string.pass_probe_testing),
+                    style = Serifu.type.caption,
+                    color = c.textSecondary,
+                )
+                probeResult is EngineProbeResult.Ok -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.pass_probe_connected) + " · ",
+                        style = Serifu.type.caption,
+                        color = readyGreen,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.pass_ms_value,
+                            (probeResult as EngineProbeResult.Ok).latencyMs.toInt(),
+                        ),
+                        style = Serifu.type.monoSmall,
+                        color = readyGreen,
+                    )
+                }
+                probeResult is EngineProbeResult.HttpError -> Text(
+                    text = stringResource(
+                        R.string.pass_probe_http_failed,
+                        (probeResult as EngineProbeResult.HttpError).statusCode,
+                    ),
+                    style = Serifu.type.caption,
+                    color = c.primaryText,
+                )
+                probeResult is EngineProbeResult.Failed -> Text(
+                    text = stringResource(R.string.pass_probe_failed),
+                    style = Serifu.type.caption,
+                    color = c.primaryText,
+                )
+            }
+
             Spacer(Modifier.height(14.dp))
             GroupLabel(stringResource(R.string.reasoning_effort_label))
             Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ReasoningEffort.entries.forEach { effort ->
                     Pill(
@@ -1391,12 +1660,301 @@ fun EngineScreen(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = stringResource(R.string.reasoning_effort_desc),
+                text = stringResource(R.string.pass_reasoning_desc),
                 style = Serifu.type.caption,
                 color = c.textSecondary,
             )
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** Pending one-shot download approved for mobile data. */
+private data class CellularRequest(val sizeMb: Int, val start: () -> Unit)
+
+/** Green accent for positive ready/enabled confirmation. */
+@Composable
+private fun readyGreen(): Color {
+    return if (Serifu.colors == LightPalette) Color(0xFF2E7D32) else Color(0xFF7BC47F)
+}
+
+/**
+ * Equal-width single-row segmented control for 2-3 short options. The
+ * selected segment gets the paper fill; descriptions render inside every
+ * option, selected or not.
+ */
+@Composable
+private fun SettingsSegmentedControl(
+    titles: List<String>,
+    descriptions: List<String?>?,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tick = rememberTick()
+    val c = Serifu.colors
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .border(1.dp, c.inactive, shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        titles.forEachIndexed { index, title ->
+            val selected = index == selectedIndex
+            val desc = descriptions?.getOrNull(index)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .background(if (selected) c.surfaceAlt else Color.Transparent)
+                    .selectable(selected = selected, role = Role.RadioButton) {
+                        tick()
+                        onSelect(index)
+                    }
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = title,
+                        style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        color = if (selected) c.primaryText else c.text,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (desc != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = desc,
+                            style = Serifu.type.caption.copy(fontSize = 11.sp),
+                            color = c.textSecondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (index < titles.lastIndex) {
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(36.dp)
+                        .background(c.hairline),
+                )
+            }
+        }
+    }
+}
+
+/** Horizontal chip row with a 24dp right-edge fade instead of a hard clip. */
+@Composable
+private fun EdgeFadeScroller(
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val c = Serifu.colors
+    Box(modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            content()
+            Spacer(Modifier.width(20.dp))
+        }
+        Box(Modifier.matchParentSize()) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(24.dp)
+                    .fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(Color.Transparent, c.bg))),
+            )
+        }
+    }
+}
+
+/** Compact × for cancelling a download; never a capsule matching Delete. */
+@Composable
+private fun CancelXButton(onClick: () -> Unit) {
+    val c = Serifu.colors
+    IconButton(onClick = onClick, modifier = Modifier.size(36.dp)) {
+        Icon(
+            painter = painterResource(SerifuIcons.Close),
+            contentDescription = stringResource(R.string.download_cancel),
+            tint = c.textSecondary,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+/** Compact trash icon for a delete that always confirms first. */
+@Composable
+private fun TrashButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    tint: Color = Serifu.colors.textSecondary,
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        Icon(
+            imageVector = TrashGlyph,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+private fun strokeGlyph(name: String, path: String): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            PathParser().parsePathString(path).toNodes(),
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        )
+    }.build()
+
+private val SearchGlyph: ImageVector =
+    strokeGlyph("search", "M4 10.5a6.5 6.5 0 1 1 13 0 6.5 6.5 0 1 1-13 0M15.5 15.5l5 5")
+
+private val TrashGlyph: ImageVector =
+    strokeGlyph("trash", "M4.5 6.5h15M9.5 6.5v-2h5v2M6.8 6.5l0.7 13h9l0.7-13M10 10.5v6M14 10.5v6")
+
+/** VPNs, password managers, and system tools stay out of the default list. */
+private val ReaderDenylistPackages = setOf(
+    "com.cloudflare.onedotonedotonedotone",
+    "com.tailscale.ipn",
+    "org.wireguard.android",
+    "de.blinkt.openvpn",
+    "com.nordvpn.android",
+    "com.expressvpn.vpn",
+    "com.protonvpn.android",
+    "com.mullvad.mullvadvpn",
+    "com.x8bit.bitwarden",
+    "keepass2android.keepass2android",
+    "com.lastpass.lpandroid",
+    "com.dashlane",
+    "com.proton.pass.android",
+    "com.enpass.enpass",
+    "com.android.settings",
+    "com.android.systemui",
+    "com.android.vending",
+)
+
+private val ReaderDenylistKeywords = listOf(
+    "vpn",
+    "wireguard",
+    "openvpn",
+    "tailscale",
+    "zerotier",
+    "bitwarden",
+    "keepass",
+    "1password",
+    "lastpass",
+    "dashlane",
+    "protonpass",
+    "enpass",
+    "authenticator",
+    "launcher",
+    "keyboard",
+    "inputmethod",
+    "packageinstaller",
+    "systemui",
+    "filemanager",
+    "calculator",
+    "deskclock",
+    "alarmclock",
+    "dialer",
+    "settings",
+)
+
+private fun isDenylistedReader(packageName: String): Boolean {
+    if (packageName in KnownReaders.packages) return false
+    if (packageName in ReaderDenylistPackages) return true
+    val id = packageName.lowercase()
+    return ReaderDenylistKeywords.any { it in id }
+}
+
+/**
+ * On-disk size of a Bergamot route: the installed bytes of its legs, not the
+ * catalog's archive size. Falls back to the catalog size when the legs are
+ * not on the phone (nothing installed yet).
+ */
+private fun onDiskRouteMb(
+    models: BergamotModelManager,
+    installed: List<BergamotInstalledModel>,
+    route: ModelRoute,
+): Int {
+    val legs = when (route) {
+        is ModelRoute.Direct -> listOf(route.model)
+        is ModelRoute.Pivot -> listOf(route.first, route.second)
+    }
+    val keys = legs.map { models.storageKey(it.from, it.to, it.architecture) }.toSet()
+    val bytes = installed
+        .filter { models.storageKey(it.from, it.to, it.architecture) in keys }
+        .sumOf { it.bytes }
+    return if (bytes > 0L) {
+        ((bytes + 512L * 1024L) / (1024L * 1024L)).toInt().coerceAtLeast(1)
+    } else {
+        route.sizeMb
+    }
+}
+
+/** Subtle slider endpoint labels using the slider's real min and max. */
+@Composable
+private fun SliderEndpoints(start: String, end: String) {
+    val c = Serifu.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(text = start, style = Serifu.type.monoTiny, color = c.muted)
+        Text(text = end, style = Serifu.type.monoTiny, color = c.muted)
+    }
+}
+
+/** Live pill swatch over a split black-and-white manga strip. */
+@Composable
+private fun PillSwatch(alpha: Float) {
+    val c = Serifu.colors
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        Modifier
+            .padding(start = 12.dp)
+            .size(width = 52.dp, height = 68.dp)
+            .clip(shape)
+            .background(Color.White)
+            .border(1.dp, c.hairline, shape),
+    ) {
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black))
+            Box(Modifier.weight(1f).fillMaxHeight().background(Color.White))
+        }
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .size(26.dp)
+                .alpha(alpha)
+                .clip(RoundedCornerShape(100))
+                .background(c.primary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "セ",
+                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                color = c.onPrimary,
+            )
+        }
     }
 }
 
