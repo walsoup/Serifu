@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -97,26 +98,48 @@ fun SpeechBubblePreview(
                 val left = (size.width - bubbleWidth) / 2f
                 val top = 8.dp.toPx()
 
-                val bubble = Path().apply {
-                    addOval(Rect(left, top, left + bubbleWidth, top + bubbleHeight))
+                val oval = Rect(left, top, left + bubbleWidth, top + bubbleHeight)
+                val cx = oval.center.x
+                val cy = oval.center.y
+                val rx = oval.width / 2f
+                val ry = oval.height / 2f
+                // Mouth points sit exactly on the ellipse so the union outline
+                // meets the oval without a chord cutting across the tail mouth.
+                fun mouthY(x: Float): Float {
+                    val dx = ((x - cx) / rx).coerceIn(-1f, 1f)
+                    return cy + ry * kotlin.math.sqrt(1f - dx * dx)
                 }
-                val tailTop = top + bubbleHeight - 8.dp.toPx()
-                val tail = Path().apply {
-                    moveTo(left + bubbleWidth * 0.34f, tailTop)
-                    lineTo(left + bubbleWidth * 0.26f, top + bubbleHeight + 14.dp.toPx())
-                    lineTo(left + bubbleWidth * 0.48f, tailTop)
+                val mouthLx = left + bubbleWidth * 0.34f
+                val mouthRx = left + bubbleWidth * 0.48f
+                val mouthLy = mouthY(mouthLx)
+                val mouthRy = mouthY(mouthRx)
+                val tipX = left + bubbleWidth * 0.26f
+                val tipY = top + bubbleHeight + 14.dp.toPx()
+
+                val fill = Path().apply {
+                    addOval(oval)
+                    moveTo(mouthLx, mouthLy)
+                    lineTo(tipX, tipY)
+                    lineTo(mouthRx, mouthRy)
                     close()
                 }
-                val tailEdge = Path().apply {
-                    moveTo(left + bubbleWidth * 0.34f, tailTop)
-                    lineTo(left + bubbleWidth * 0.26f, top + bubbleHeight + 14.dp.toPx())
-                    lineTo(left + bubbleWidth * 0.48f, tailTop)
+                // One continuous union outline: the long way around the oval
+                // from the left mouth to the right mouth, then out to the tip
+                // and back. No stroke crosses the mouth, and no tail edge
+                // pokes back inside the bubble.
+                fun angleDeg(x: Float, y: Float): Float =
+                    Math.toDegrees(kotlin.math.atan2(((y - cy) / ry).toDouble(), ((x - cx) / rx).toDouble())).toFloat()
+                val outline = Path().apply {
+                    moveTo(mouthLx, mouthLy)
+                    val start = angleDeg(mouthLx, mouthLy)
+                    val end = angleDeg(mouthRx, mouthRy)
+                    arcTo(oval, start, (end - start + 360f) % 360f, forceMoveTo = false)
+                    lineTo(tipX, tipY)
+                    close()
                 }
 
-                drawPath(bubble, paper)
-                drawPath(bubble, ink, style = Stroke(width = strokeWidth))
-                drawPath(tail, paper)
-                drawPath(tailEdge, ink, style = Stroke(width = strokeWidth))
+                drawPath(fill, paper)
+                drawPath(outline, ink, style = Stroke(width = strokeWidth, join = StrokeJoin.Round))
             }
 
             Text(
