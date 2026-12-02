@@ -15,21 +15,130 @@ import kotlinx.coroutines.flow.stateIn
 private val Context.serifuSettingsDataStore by preferencesDataStore(name = "serifu_settings")
 
 object KnownReaders {
-    val packages: List<String> = listOf(
+    private val catalog = listOf(
         "app.mihon",
         "org.koitharu.kotatsu",
         "eu.kanade.tachiyomi.sy",
         "eu.kanade.tachiyomi.j2k",
-        "com.android.chrome",
-        "org.mozilla.firefox",
+    )
+
+    /** Manga, comic, and ebook packages beyond the original short catalog. */
+    val extraPackages: Set<String> = setOf(
+        "eu.kanade.tachiyomi",
+        "eu.kanade.tachiyomi.az",
+        "eu.kanade.tachiyomi.nek",
+        "xyz.jmir.tachiyomi.mi",
+        "app.komikku",
+        "app.anikku",
+        "ani.dantotsu",
+        "com.naver.linewebtoon",
+        "com.lezhin.comics",
+        "com.viz.wsj.android",
+        "com.marvel.comics",
+        "com.comixology.comics",
+        "com.kakao.page",
+        "com.nhn.android.webtoon",
+        "com.amazon.kindle",
+        "com.google.android.apps.books",
+        "org.readera",
+        "org.readera.premium",
+        "com.flyersoft.moonreader",
+        "com.flyersoft.moonreaderp",
+        "org.geometerplus.zlibrary.ui.android",
+        "com.foobnix.pdf.reader",
+        "org.coolreader",
+        "com.github.axet.bookreader",
+        "com.kobobooks.android",
+        "org.koreader.launcher",
+        "app.shosetsu.android",
+        "com.artifex.mupdf.viewer.app",
+        "com.adobe.reader",
     )
 
     /** Browsers stay listed as known but are never auto-enabled: any web page
      * would otherwise get capture in AUTO mode on first run. Explicit opt-in. */
-    val browsers: Set<String> = setOf("com.android.chrome", "org.mozilla.firefox")
+    val browsers: Set<String> = setOf(
+        "com.android.chrome",
+        "com.chrome.beta",
+        "org.chromium.chrome",
+        "org.mozilla.firefox",
+        "org.mozilla.firefox_beta",
+        "org.mozilla.fennec_fdroid",
+        "com.brave.browser",
+        "com.opera.browser",
+        "com.opera.mini.native",
+        "com.microsoft.emmx",
+        "com.sec.android.app.sbrowser",
+        "com.kiwibrowser.browser",
+        "com.vivaldi.browser",
+        "com.duckduckgo.mobile.android",
+    )
 
-    /** Auto-seeded on first run: manga readers only, never browsers. */
-    val autoSeed: List<String> = packages.filter { it !in browsers }
+    /**
+     * VPNs, password managers, and system tools. Hidden from the default
+     * reader list; a search can still find one if the name matches.
+     */
+    val denied: Set<String> = setOf(
+        "com.nordvpn.android",
+        "com.expressvpn.vpn",
+        "com.surfshark.vpnclient.android",
+        "com.privateinternetaccess.android",
+        "com.protonvpn.android",
+        "com.wireguard.android",
+        "de.blinkt.openvpn",
+        "net.openvpn.openvpn",
+        "com.windscribe.vpn",
+        "org.torproject.android",
+        "com.cloudflare.onedotonedotonedotone",
+        "com.cisco.anyconnect.vpn.android.avf",
+        "com.x8bit.bitwarden",
+        "com.lastpass.lpandroid",
+        "com.onepassword.android",
+        "com.agilebits.onepassword",
+        "com.dashlane",
+        "proton.android.pass",
+        "com.authy.authy",
+        "com.google.android.apps.authenticator2",
+        "keepass2android.keepass2android",
+        "com.twofasapp",
+        "com.android.settings",
+        "com.android.vending",
+        "com.google.android.gms",
+        "com.android.systemui",
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
+        "com.android.shell",
+        "com.google.android.apps.nexuslauncher",
+        "com.android.launcher",
+        "com.android.launcher3",
+        "com.sec.android.app.launcher",
+        "com.google.android.dialer",
+        "com.android.dialer",
+        "com.google.android.contacts",
+        "com.google.android.calculator",
+        "com.android.calculator2",
+        "com.google.android.apps.photos",
+        "com.google.android.apps.maps",
+        "com.google.android.apps.messaging",
+        "com.android.documentsui",
+        "com.google.android.documentsui",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.google.android.googlequicksearchbox",
+        "com.sec.android.app.samsungapps",
+        "com.samsung.android.lool",
+    )
+
+    val packages: List<String> = (catalog + extraPackages + browsers).distinct()
+
+    /** Auto-seeded on first run: manga and book readers, never browsers or utilities. */
+    val autoSeed: List<String> = packages.filter { it !in browsers && it !in denied }
+
+    fun isDenied(packageName: String): Boolean = packageName in denied
+
+    /** Exact display names shared by two or more apps. Those rows show the package id. */
+    fun labelsThatNeedPackageId(labels: Collection<String>): Set<String> =
+        labels.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
 
     fun installed(context: Context): Set<String> = autoSeed.filter { pkg ->
         try {

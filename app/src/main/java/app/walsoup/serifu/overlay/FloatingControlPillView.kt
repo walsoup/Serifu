@@ -46,16 +46,12 @@ interface PillHost {
 class FloatingControlPillView(context: Context) : View(context) {
     private val hairline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = InkPaper.PAPER
-        alpha = (0.35f * 255).roundToInt()
+        color = InkPaper.INK
+        alpha = 255
     }
     private val sealPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.BUTT
-    }
     private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = InkPaper.PAPER
+        color = InkPaper.HANKO
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
     }
@@ -205,7 +201,6 @@ class FloatingControlPillView(context: Context) : View(context) {
         isClickable = true
         glyphPaint.textSize = sp(14f)
         hairline.strokeWidth = dpF(1f)
-        ringPaint.strokeWidth = dpF(Tuning.PILL_RING_DP)
         val density = resources.displayMetrics.density
         dash = DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
     }
@@ -357,55 +352,35 @@ class FloatingControlPillView(context: Context) : View(context) {
             canvas.scale(activeScale, activeScale, cx, cy)
         }
 
-        sealPaint.color = if (phase == PillPhase.OFF) InkPaper.SCREENTONE else InkPaper.HANKO
+        sealPaint.color = InkPaper.PAPER
+        sealPaint.alpha = 255
         canvas.drawCircle(cx, cy, radius, sealPaint)
 
-        val inset = hairline.strokeWidth / 2f
-        canvas.drawCircle(cx, cy, radius - inset, hairline)
+        hairline.strokeWidth = dpF(1f)
+        hairline.pathEffect = if (phase == PillPhase.PAUSED) dash else null
+        hairline.color = when (phase) {
+            PillPhase.ERROR -> InkPaper.AMBER
+            PillPhase.PROCESSING -> InkPaper.HANKO
+            else -> InkPaper.INK
+        }
+        hairline.alpha = if (phase == PillPhase.AUTO_READY) {
+            (ringAlpha * 255).roundToInt().coerceIn(0, 255)
+        } else {
+            255
+        }
+        val ringRadius = radius - hairline.strokeWidth / 2f
+        if (phase == PillPhase.PROCESSING) {
+            ringRect.set(cx - ringRadius, cy - ringRadius, cx + ringRadius, cy + ringRadius)
+            canvas.drawArc(ringRect, spin, 90f, false, hairline)
+        } else {
+            canvas.drawCircle(cx, cy, ringRadius, hairline)
+        }
 
-        drawRing(canvas, cx, cy, radius)
-
-        glyphPaint.color = InkPaper.PAPER
+        glyphPaint.color = if (phase == PillPhase.OFF) InkPaper.SCREENTONE else InkPaper.HANKO
         val baseline = cy - (glyphPaint.ascent() + glyphPaint.descent()) / 2f
         canvas.drawText(glyph, cx, baseline, glyphPaint)
 
         if (hasScale) canvas.restore()
-    }
-
-    private fun drawRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
-        val ringRadius = radius - dpF(Tuning.PILL_RING_INSET_DP.toFloat()) - ringPaint.strokeWidth / 2f
-        ringRect.set(cx - ringRadius, cy - ringRadius, cx + ringRadius, cy + ringRadius)
-        ringPaint.pathEffect = null
-        ringPaint.alpha = 255
-        when (phase) {
-            PillPhase.AUTO_READY -> {
-                ringPaint.color = InkPaper.PAPER
-                ringPaint.alpha = (ringAlpha * 255).roundToInt().coerceIn(0, 255)
-                canvas.drawArc(ringRect, 0f, 360f, false, ringPaint)
-            }
-            PillPhase.MANUAL -> {
-                ringPaint.color = InkPaper.PAPER
-                canvas.drawArc(ringRect, 0f, 360f, false, ringPaint)
-            }
-            PillPhase.PAUSED -> {
-                ringPaint.color = InkPaper.PAPER
-                ringPaint.pathEffect = dash
-                canvas.drawArc(ringRect, 0f, 360f, false, ringPaint)
-            }
-            PillPhase.PROCESSING -> {
-                ringPaint.color = InkPaper.PAPER
-                canvas.drawArc(ringRect, spin, 90f, false, ringPaint)
-            }
-            PillPhase.ERROR -> {
-                ringPaint.color = InkPaper.AMBER
-                canvas.drawArc(ringRect, 0f, 360f, false, ringPaint)
-            }
-            PillPhase.OFF -> {
-                ringPaint.color = InkPaper.PAPER
-                ringPaint.alpha = 90
-                canvas.drawArc(ringRect, 0f, 360f, false, ringPaint)
-            }
-        }
     }
 
     private fun syncAnimations() {

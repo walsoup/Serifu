@@ -1,5 +1,6 @@
 package app.walsoup.serifu.ui.onboarding
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -9,17 +10,21 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,11 +37,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,11 +55,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -58,35 +75,38 @@ import app.serifu.core.Tuning
 import app.serifu.core.model.SourceLanguage
 import app.walsoup.serifu.R
 import app.walsoup.serifu.SerifuApp
-import app.walsoup.serifu.ml.DownloadErrorKind
 import app.walsoup.serifu.ml.LanguageModelManager
-import app.walsoup.serifu.ui.components.label
 import app.walsoup.serifu.settings.KnownReaders
 import app.walsoup.serifu.ui.components.LaunchableApp
+import app.walsoup.serifu.ui.components.label
 import app.walsoup.serifu.ui.components.rememberLaunchableApps
 import app.walsoup.serifu.ui.design.ActionButton
 import app.walsoup.serifu.ui.design.ActionStyle
 import app.walsoup.serifu.ui.design.BrandLockup
+import app.walsoup.serifu.ui.design.ChipGrid
 import app.walsoup.serifu.ui.design.GroupLabel
 import app.walsoup.serifu.ui.design.Hairline
-import app.walsoup.serifu.ui.design.Pill
 import app.walsoup.serifu.ui.design.SectionTitle
+import app.walsoup.serifu.ui.design.SegmentedControl
 import app.walsoup.serifu.ui.design.Serifu
+import app.walsoup.serifu.ui.design.SerifuConfirmDialog
 import app.walsoup.serifu.ui.design.SerifuProgressBar
 import app.walsoup.serifu.ui.design.SerifuSwitch
 import app.walsoup.serifu.ui.design.SerifuTextField
-import app.walsoup.serifu.ui.design.SettingLine
 import app.walsoup.serifu.ui.design.SwitchLine
-import app.walsoup.serifu.ui.design.TopBar
 import app.walsoup.serifu.ui.design.targetName
 import app.walsoup.serifu.ui.home.HomeViewModel
 import app.walsoup.serifu.ui.testpage.TestPageActivity
 import kotlinx.coroutines.launch
 
 private const val SERVICE_CLASS = "app.walsoup.serifu.service.SerifuAccessibilityService"
+private const val NUMBERED_STEPS = 3
+internal const val FINISH_SETUP_EXTRA = "serifu.extra.FINISH_SETUP"
+
 private val PACKAGE_INSTALLERS = setOf(
     "com.android.packageinstaller",
     "com.google.android.packageinstaller",
+    "com.samsung.android.packageinstaller",
     "com.android.shell",
 )
 
@@ -104,15 +124,7 @@ fun OnboardingScreen(
     val c = Serifu.colors
     val coroutineScope = rememberCoroutineScope()
     val clamped = step.coerceIn(1, Tuning.ONBOARDING_STEPS)
-    val showRestricted = remember(context) { needsRestrictedSettings(context) }
-    val totalSteps = if (showRestricted) 4 else 3
-    val numbered = when (clamped) {
-        2 -> 1
-        3 -> 2
-        4 -> if (showRestricted) 3 else 2
-        5 -> if (showRestricted) 4 else 3
-        else -> 0
-    }
+    val needsRestricted = remember(context) { needsRestrictedSettings(context) }
 
     Column(
         Modifier
@@ -120,25 +132,18 @@ fun OnboardingScreen(
             .background(c.bg)
             .systemBarsPadding(),
     ) {
-        if (clamped > 1) {
-            Box(Modifier.padding(horizontal = Serifu.margin)) {
-                TopBar(title = "", onBack = onBack)
-            }
-        }
         when (clamped) {
-            1 -> WelcomeStep(
-                totalSteps = totalSteps,
-                onNext = { onStep(2) },
-            )
+            1 -> WelcomeStep(onNext = { onStep(2) })
             2 -> StepScaffold(
-                numbered = numbered,
-                totalSteps = totalSteps,
-                head = R.string.onboarding_source_head,
-                body = R.string.onboarding_source_body,
+                numbered = 1,
+                head = R.string.onboarding_pass_languages,
+                body = stringResource(R.string.onboarding_source_body),
+                onBack = onBack,
+                scrollState = scrollState,
                 footer = {
                     ActionButton(
                         text = stringResource(R.string.continue_action),
-                        onClick = { onStep(if (showRestricted) 3 else 4) },
+                        onClick = { onStep(3) },
                     )
                 },
             ) {
@@ -151,25 +156,18 @@ fun OnboardingScreen(
                     onWifi = { checked -> viewModel.update { it.copy(wifiOnlyDownloads = checked) } },
                 )
             }
-            3 -> RestrictedSettingsStep(
-                numbered = numbered,
-                totalSteps = totalSteps,
-                onOpenAppInfo = { openAppInfo(context) },
-                onNext = { onStep(4) },
-            )
-            4 -> EnableServiceStep(
-                numbered = numbered,
-                totalSteps = totalSteps,
-                showRestrictedHint = showRestricted,
+            3 -> EnableServiceStep(
+                onBack = onBack,
+                onSkip = { onStep(4) },
                 onOpen = { openAccessibilitySettings(context) },
-                onBackToRestricted = { onStep(3) },
-                onEnabled = { onStep(5) },
+                onEnabled = { onStep(4) },
+                needsRestricted = needsRestricted,
                 scrollState = scrollState,
             )
             else -> TryItStep(
-                numbered = numbered,
-                totalSteps = totalSteps,
                 viewModel = viewModel,
+                onBack = onBack,
+                scrollState = scrollState,
                 onFinish = {
                     coroutineScope.launch {
                         viewModel.updateAndCommit { it.copy(onboardingDone = true) }
@@ -181,34 +179,47 @@ fun OnboardingScreen(
     }
 }
 
-/** One setup step: scrolling explanation on top, the actions pinned in the thumb zone. */
+/** Pinned step bar, scrolling body, actions in the thumb zone. */
 @Composable
 private fun ColumnScope.StepScaffold(
     numbered: Int,
-    totalSteps: Int,
     head: Int,
-    body: Int,
-    scrollState: ScrollState = rememberScrollState(),
+    body: String,
+    onBack: () -> Unit,
+    scrollState: ScrollState,
+    onSkip: (() -> Unit)? = null,
     footer: @Composable ColumnScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = Serifu.colors
+    var headlineHeight by remember { mutableIntStateOf(0) }
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (headlineHeight > 0 && scrollState.value > headlineHeight) 1f else 0f,
+        label = "stepTitle",
+    )
+    OnboardingBar(
+        numbered = numbered,
+        title = stringResource(head),
+        titleAlpha = titleAlpha,
+        onBack = onBack,
+        onSkip = onSkip,
+    )
     Column(
         Modifier
             .weight(1f)
             .verticalScroll(scrollState)
             .padding(horizontal = Serifu.margin),
     ) {
-        Spacer(Modifier.height(12.dp))
-        Text(
-            stringResource(R.string.step_of, numbered, totalSteps),
-            style = Serifu.type.overline,
-            color = c.textSecondary,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(stringResource(head), style = Serifu.type.headline, color = c.text)
+        Column(Modifier.onGloballyPositioned { headlineHeight = it.size.height }) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                stringResource(head),
+                style = Serifu.type.headline,
+                color = c.text,
+            )
+        }
         Spacer(Modifier.height(10.dp))
-        Text(stringResource(body), style = Serifu.type.bodySecondary, color = c.textSecondary)
+        Text(body, style = Serifu.type.bodySecondary, color = c.textSecondary)
         Spacer(Modifier.height(20.dp))
         content()
         Spacer(Modifier.height(16.dp))
@@ -216,52 +227,159 @@ private fun ColumnScope.StepScaffold(
     Column(
         Modifier
             .fillMaxWidth()
+            .background(c.bg)
             .padding(horizontal = Serifu.margin, vertical = 12.dp),
         content = footer,
     )
 }
 
 @Composable
-private fun ColumnScope.WelcomeStep(
-    totalSteps: Int,
-    onNext: () -> Unit,
+private fun OnboardingBar(
+    numbered: Int,
+    title: String,
+    titleAlpha: Float,
+    onBack: () -> Unit,
+    onSkip: (() -> Unit)?,
 ) {
     val c = Serifu.colors
-
     Column(
         Modifier
-            .weight(1f)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = Serifu.margin),
+            .fillMaxWidth()
+            .background(c.bg)
+            .padding(horizontal = Serifu.margin)
+            .padding(bottom = 8.dp),
     ) {
-        Spacer(Modifier.height(44.dp))
-        BrandLockup()
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = stringResource(R.string.onboarding_welcome_lede_dynamic, totalSteps),
-            style = Serifu.type.body,
-            color = c.textSecondary,
-        )
-        Spacer(Modifier.height(20.dp))
-        WelcomeIllustration(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(112.dp),
-        )
-        Spacer(Modifier.height(20.dp))
-        Hairline()
-        FeatureRow(R.string.feature_ocr_title, R.string.feature_ocr_body)
-        FeatureRow(R.string.feature_lettering_title, R.string.feature_lettering_body)
-        FeatureRow(R.string.feature_privacy_title, R.string.feature_privacy_body)
-        Spacer(Modifier.height(16.dp))
-    }
-    Column(Modifier.padding(horizontal = Serifu.margin, vertical = 12.dp)) {
-        ActionButton(text = stringResource(R.string.continue_action), onClick = onNext)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_back),
+                    contentDescription = stringResource(R.string.back),
+                    tint = c.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Text(
+                stringResource(R.string.step_of, numbered, NUMBERED_STEPS),
+                style = Serifu.type.overline,
+                color = c.textSecondary,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                title,
+                style = Serifu.type.body.copy(fontWeight = FontWeight.Bold),
+                color = c.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .alpha(titleAlpha)
+                    .then(if (titleAlpha < 0.05f) Modifier.clearAndSetSemantics { } else Modifier),
+            )
+            if (onSkip != null) {
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onSkip)
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stringResource(R.string.onboarding_restricted_skip),
+                        style = Serifu.type.caption,
+                        color = c.primaryText,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        StepSegments(current = numbered, total = NUMBERED_STEPS)
     }
 }
 
 @Composable
-private fun FeatureRow(title: Int, body: Int) {
+private fun StepSegments(current: Int, total: Int) {
+    val c = Serifu.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        repeat(total) { index ->
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(if (index < current) c.primary else c.inactive),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.WelcomeStep(onNext: () -> Unit) {
+    val c = Serifu.colors
+    Box(Modifier.weight(1f)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Serifu.margin)
+                .padding(bottom = 48.dp),
+        ) {
+            Spacer(Modifier.height(44.dp))
+            BrandLockup()
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.onboarding_welcome_lede_dynamic, NUMBERED_STEPS),
+                style = Serifu.type.body,
+                color = c.textSecondary,
+            )
+            Spacer(Modifier.height(20.dp))
+            WelcomeIllustration(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(112.dp),
+            )
+            Spacer(Modifier.height(20.dp))
+            Hairline()
+            FeatureRow(
+                title = R.string.feature_ocr_title,
+                body = R.string.feature_ocr_body,
+                note = stringResource(R.string.onboarding_pass_ocr_note),
+            )
+            FeatureRow(R.string.feature_lettering_title, R.string.feature_lettering_body)
+            FeatureRow(R.string.feature_privacy_title, R.string.feature_privacy_body)
+            Spacer(Modifier.height(16.dp))
+        }
+        Text(
+            text = stringResource(R.string.onboarding_pass_preview),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(c.bg)
+                .padding(horizontal = Serifu.margin, vertical = 8.dp),
+            textAlign = TextAlign.Center,
+            style = Serifu.type.caption,
+            color = c.textSecondary,
+        )
+    }
+    Column(Modifier.padding(horizontal = Serifu.margin, vertical = 12.dp)) {
+        ActionButton(text = stringResource(R.string.onboarding_pass_start), onClick = onNext)
+    }
+}
+
+@Composable
+private fun FeatureRow(title: Int, body: Int, note: String? = null) {
     val c = Serifu.colors
     Column(
         Modifier
@@ -271,8 +389,28 @@ private fun FeatureRow(title: Int, body: Int) {
         Text(stringResource(title), style = Serifu.type.body, color = c.text)
         Spacer(Modifier.height(2.dp))
         Text(stringResource(body), style = Serifu.type.caption, color = c.textSecondary)
+        if (note != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(note, style = Serifu.type.caption, color = c.textSecondary)
+        }
     }
     Hairline()
+}
+
+@Composable
+private fun Choice(
+    options: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    if (options.isEmpty()) return
+    val index = options.indexOf(selected)
+    val select: (Int) -> Unit = { onSelect(options[it]) }
+    if (options.size in 2..3) {
+        SegmentedControl(options = options, selectedIndex = index, onSelect = select)
+    } else {
+        ChipGrid(options = options, selectedIndex = index, onSelect = select)
+    }
 }
 
 @Composable
@@ -290,46 +428,47 @@ private fun LanguagesStep(
     val downloadedCodes by LanguageModelManager.downloadedCodes.collectAsStateWithLifecycle()
     val inProgressCodes by LanguageModelManager.inProgressCodes.collectAsStateWithLifecycle()
     val errors by LanguageModelManager.errors.collectAsStateWithLifecycle()
+    var pendingCodes by remember { mutableStateOf<Set<String>?>(null) }
 
     LaunchedEffect(Unit) {
         LanguageModelManager.refreshDownloaded()
     }
 
-    GroupLabel(stringResource(R.string.onboarding_source_scripts).uppercase())
-    Spacer(Modifier.height(8.dp))
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        SourceLanguage.entries.forEach { lang ->
-            val mark = if (lang.tag in downloadedCodes) " \u2713" else ""
-            Pill(
-                text = "${lang.englishName}$mark",
-                selected = source == lang,
-                onClick = { onSource(lang) },
-            )
+    fun packMb(codes: Set<String>): Int = codes.sumOf { code ->
+        LanguageModelManager.ALL_PACKS.firstOrNull { it.code == code }?.sizeMb ?: 30
+    }
+
+    fun requestDownload(codes: Set<String>) {
+        if (codes.isEmpty()) return
+        if (!LanguageModelManager.isOnWifi(context)) {
+            pendingCodes = codes
+        } else {
+            LanguageModelManager.startDownload(app.appScope, codes, wifiOnly, context)
         }
     }
+
+    GroupLabel(stringResource(R.string.onboarding_source_scripts).uppercase())
+    Spacer(Modifier.height(8.dp))
+    val sourceNames = SourceLanguage.entries.map { it.englishName }
+    Choice(
+        options = sourceNames,
+        selected = source.englishName,
+        onSelect = { name ->
+            SourceLanguage.entries.firstOrNull { it.englishName == name }?.let(onSource)
+        },
+    )
 
     Spacer(Modifier.height(18.dp))
     GroupLabel(stringResource(R.string.onboarding_target_label).uppercase())
     Spacer(Modifier.height(8.dp))
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        LanguageModelManager.POPULAR_TARGET_PACKS.forEach { pack ->
-            Pill(
-                text = pack.name,
-                selected = targetTag == pack.code,
-                onClick = { onTarget(pack.code) },
-            )
-        }
-    }
+    val packs = LanguageModelManager.POPULAR_TARGET_PACKS
+    Choice(
+        options = packs.map { it.name },
+        selected = packs.firstOrNull { it.code == targetTag }?.name.orEmpty(),
+        onSelect = { name ->
+            packs.firstOrNull { it.name == name }?.let { onTarget(it.code) }
+        },
+    )
 
     val needed = remember(source, targetTag) { listOf(source.tag, targetTag).distinct() }
     val missing = needed.filter { it !in downloadedCodes }
@@ -347,7 +486,11 @@ private fun LanguagesStep(
             .fillMaxWidth()
             .clip(RoundedCornerShape(Serifu.radiusSurface))
             .background(c.surface)
-            .border(1.5.dp, if (missing.isNotEmpty() || activeError != null) c.primary else c.hairline, RoundedCornerShape(Serifu.radiusSurface))
+            .border(
+                1.5.dp,
+                if (activeError != null) c.primary else c.hairline,
+                RoundedCornerShape(Serifu.radiusSurface),
+            )
             .padding(16.dp),
     ) {
         Text(
@@ -361,7 +504,7 @@ private fun LanguagesStep(
                 Text(
                     text = stringResource(R.string.model_status_downloading, "$sourceName → $targetLabel"),
                     style = Serifu.type.caption,
-                    color = c.primaryText,
+                    color = c.textSecondary,
                 )
                 Spacer(Modifier.height(10.dp))
                 SerifuProgressBar(progress = null)
@@ -369,37 +512,16 @@ private fun LanguagesStep(
             activeError != null -> {
                 Text(text = activeError.label(), style = Serifu.type.caption, color = c.primaryText)
                 Spacer(Modifier.height(10.dp))
-                if (activeError.kind == DownloadErrorKind.WIFI_REQUIRED) {
-                    ActionButton(
-                        text = stringResource(R.string.download_on_mobile_data),
-                        onClick = {
-                            LanguageModelManager.startDownload(
-                                app.appScope,
-                                missing.ifEmpty { needed }.toSet(),
-                                wifiOnly = false,
-                                context = context,
-                            )
-                        },
-                    )
-                } else {
-                    ActionButton(
-                        text = stringResource(R.string.download_retry),
-                        onClick = {
-                            LanguageModelManager.startDownload(
-                                app.appScope,
-                                missing.ifEmpty { needed }.toSet(),
-                                wifiOnly = wifiOnly,
-                                context = context,
-                            )
-                        },
-                    )
-                }
+                ActionButton(
+                    text = stringResource(R.string.download_retry),
+                    onClick = { requestDownload(missing.ifEmpty { needed }.toSet()) },
+                )
             }
             missing.isEmpty() -> {
                 Text(
-                    text = stringResource(R.string.onboarding_offline_model_ready, sourceName, targetLabel),
+                    text = stringResource(R.string.onboarding_pass_ready, sourceName, targetLabel),
                     style = Serifu.type.caption,
-                    color = c.primaryText,
+                    color = c.positive,
                 )
             }
             else -> {
@@ -408,45 +530,31 @@ private fun LanguagesStep(
                     style = Serifu.type.caption,
                     color = c.textSecondary,
                 )
-                val wifiBlocked = wifiOnly && !LanguageModelManager.isOnWifi(context)
-                if (wifiBlocked) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = stringResource(R.string.wifi_required_error),
-                        style = Serifu.type.caption,
-                        color = c.primaryText,
-                    )
-                }
                 Spacer(Modifier.height(12.dp))
-                if (wifiBlocked) {
-                    ActionButton(
-                        text = stringResource(R.string.download_on_mobile_data),
-                        onClick = {
-                            LanguageModelManager.startDownload(
-                                app.appScope,
-                                missing.toSet(),
-                                wifiOnly = false,
-                                context = context,
-                            )
-                        },
-                        style = ActionStyle.Tonal,
-                    )
-                } else {
-                    ActionButton(
-                        text = stringResource(R.string.model_download_now, totalMb),
-                        onClick = {
-                            LanguageModelManager.startDownload(
-                                app.appScope,
-                                missing.toSet(),
-                                wifiOnly = wifiOnly,
-                                context = context,
-                            )
-                        },
-                        style = ActionStyle.Tonal,
-                    )
-                }
+                ActionButton(
+                    text = stringResource(R.string.model_download_now, totalMb),
+                    onClick = { requestDownload(missing.toSet()) },
+                    style = ActionStyle.Tonal,
+                )
             }
         }
+    }
+
+    pendingCodes?.let { codes ->
+        SerifuConfirmDialog(
+            title = stringResource(R.string.onboarding_pass_cellular, packMb(codes)),
+            confirmLabel = stringResource(R.string.onboarding_pass_download),
+            onConfirm = {
+                LanguageModelManager.startDownload(
+                    app.appScope,
+                    codes,
+                    wifiOnly = false,
+                    context = context,
+                )
+                pendingCodes = null
+            },
+            onDismiss = { pendingCodes = null },
+        )
     }
 
     SectionTitle(stringResource(R.string.network_label))
@@ -455,108 +563,34 @@ private fun LanguagesStep(
         label = stringResource(R.string.wifi_only),
         checked = wifiOnly,
         onCheckedChange = onWifi,
-        subtitle = stringResource(R.string.wifi_subtitle),
         showHairline = false,
     )
 }
 
-@Composable
-private fun ColumnScope.RestrictedSettingsStep(
-    numbered: Int,
-    totalSteps: Int,
-    onOpenAppInfo: () -> Unit,
-    onNext: () -> Unit,
-) {
-    val context = LocalContext.current
-    val c = Serifu.colors
-    var leftForAppInfo by rememberSaveable { mutableStateOf(false) }
-    var checkedOnReturn by rememberSaveable { mutableStateOf(false) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-
-    // Re-check when the user comes back from App info; no timers involved.
-    DisposableEffect(lifecycle, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && leftForAppInfo) {
-                checkedOnReturn = true
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
-
-    StepScaffold(
-        numbered = numbered,
-        totalSteps = totalSteps,
-        head = R.string.onboarding_restricted_head,
-        body = R.string.onboarding_restricted_body,
-        footer = {
-            if (checkedOnReturn) {
-                ActionButton(stringResource(R.string.continue_action), onClick = onNext)
-            } else {
-                ActionButton(
-                    text = stringResource(R.string.open_app_info),
-                    onClick = {
-                        leftForAppInfo = true
-                        onOpenAppInfo()
-                    },
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            ActionButton(stringResource(R.string.done_this), onClick = onNext, style = ActionStyle.Tonal)
-            Spacer(Modifier.height(8.dp))
-            ActionButton(stringResource(R.string.skip), onClick = onNext, style = ActionStyle.Ghost)
-        },
-    ) {
-        RestrictedIllustration(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(120.dp),
-        )
-        Spacer(Modifier.height(16.dp))
-        val instructions = listOf(
-            "1" to stringResource(R.string.onboarding_restricted_step1),
-            "2" to stringResource(R.string.onboarding_restricted_step2),
-            "3" to stringResource(R.string.onboarding_restricted_step3),
-        )
-        Hairline()
-        instructions.forEach { (num, step) ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(num, style = Serifu.type.monoSmall, color = c.primaryText, modifier = Modifier.width(28.dp))
-                Text(step, style = Serifu.type.body, color = c.text)
-            }
-            Hairline()
-        }
-        if (checkedOnReturn) {
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = stringResource(R.string.onboarding_restricted_return),
-                style = Serifu.type.body,
-                color = c.text,
-            )
-        }
-    }
-}
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ColumnScope.EnableServiceStep(
-    numbered: Int,
-    totalSteps: Int,
-    showRestrictedHint: Boolean,
+    onBack: () -> Unit,
+    onSkip: () -> Unit,
     onOpen: () -> Unit,
-    onBackToRestricted: () -> Unit,
     onEnabled: () -> Unit,
-    scrollState: ScrollState = rememberScrollState(),
+    needsRestricted: Boolean,
+    scrollState: ScrollState,
 ) {
     val context = LocalContext.current
     val c = Serifu.colors
     var enabled by remember { mutableStateOf(isServiceEnabled(context)) }
     var openedSettings by rememberSaveable { mutableStateOf(false) }
+    var showSheet by rememberSaveable { mutableStateOf(false) }
+    var promptedAfterReturn by rememberSaveable { mutableStateOf(false) }
+    var leftForAppInfo by rememberSaveable { mutableStateOf(false) }
+    var returnedFromAppInfo by rememberSaveable { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val greyed = needsRestricted && !enabled
+    val flags = remember { ResumeFlags() }
+    flags.leftForAppInfo = leftForAppInfo
+    flags.openedSettings = openedSettings
+    flags.promptedAfterReturn = promptedAfterReturn
 
     DisposableEffect(lifecycle, context) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -565,7 +599,20 @@ private fun ColumnScope.EnableServiceStep(
             }
         }
         val life = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) enabled = isServiceEnabled(context)
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowEnabled = isServiceEnabled(context)
+                enabled = nowEnabled
+                if (flags.leftForAppInfo) {
+                    returnedFromAppInfo = true
+                    leftForAppInfo = false
+                    flags.leftForAppInfo = false
+                }
+                if (flags.openedSettings && !nowEnabled && needsRestricted && !flags.promptedAfterReturn) {
+                    showSheet = true
+                    promptedAfterReturn = true
+                    flags.promptedAfterReturn = true
+                }
+            }
         }
         context.contentResolver.registerContentObserver(
             Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
@@ -580,91 +627,235 @@ private fun ColumnScope.EnableServiceStep(
     }
 
     StepScaffold(
-        numbered = numbered,
-        totalSteps = totalSteps,
+        numbered = 2,
         head = R.string.onboarding_service_head,
-        body = R.string.onboarding_service_body,
+        body = stringResource(R.string.onboarding_pass_privacy),
+        onBack = onBack,
+        onSkip = onSkip,
         scrollState = scrollState,
         footer = {
             ActionButton(
-                text = if (enabled) stringResource(R.string.continue_action) else stringResource(R.string.open_accessibility),
+                text = if (enabled) {
+                    stringResource(R.string.continue_action)
+                } else {
+                    stringResource(R.string.open_accessibility)
+                },
                 onClick = {
                     if (enabled) {
                         onEnabled()
                     } else {
                         openedSettings = true
+                        flags.openedSettings = true
                         onOpen()
                     }
                 },
             )
-            if (!enabled && showRestrictedHint) {
-                Spacer(Modifier.height(8.dp))
-                ActionButton(
-                    text = stringResource(R.string.onboarding_service_restricted_hint),
-                    onClick = onBackToRestricted,
-                    style = ActionStyle.Ghost,
-                )
-            }
         },
     ) {
         EnableIllustration(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(104.dp),
+                .height(72.dp),
         )
-        Spacer(Modifier.height(14.dp))
-        Hairline()
-        SettingLine(
-            label = stringResource(R.string.a11y_service_label),
-            value = if (enabled) stringResource(R.string.onboarding_service_state_on) else stringResource(R.string.onboarding_service_state_off),
+        if (!enabled) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.onboarding_pass_capture_off),
+                style = Serifu.type.caption,
+                color = c.textSecondary,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        ServiceStatusRow(
+            enabled = enabled,
+            greyed = greyed,
             subtitle = when {
                 enabled -> stringResource(R.string.onboarding_service_ready)
                 openedSettings -> stringResource(R.string.onboarding_service_missing)
-                else -> stringResource(R.string.onboarding_service_waiting)
+                else -> null
             },
-            warning = !enabled,
-            emphasis = enabled,
-            showChevron = false,
-            onClick = onOpen,
+            onClick = {
+                if (greyed) {
+                    showSheet = true
+                } else {
+                    openedSettings = true
+                    flags.openedSettings = true
+                    onOpen()
+                }
+            },
         )
-        SectionTitle(stringResource(R.string.onboarding_pill_head))
+        Spacer(Modifier.height(14.dp))
         Text(
             text = stringResource(R.string.onboarding_pill_body),
             style = Serifu.type.caption,
             color = c.textSecondary,
         )
-        Spacer(Modifier.height(10.dp))
-        PillGesturesIllustration(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(104.dp),
-        )
         Spacer(Modifier.height(4.dp))
-        Hairline()
-        SettingLine(
-            label = stringResource(R.string.onboarding_pill_tap),
-            subtitle = stringResource(R.string.onboarding_pill_tap_body),
-            showChevron = false,
-        )
-        SettingLine(
-            label = stringResource(R.string.onboarding_pill_hold),
-            subtitle = stringResource(R.string.onboarding_pill_hold_body),
-            showChevron = false,
-        )
-        SettingLine(
-            label = stringResource(R.string.onboarding_pill_drag),
-            subtitle = stringResource(R.string.onboarding_pill_drag_body),
-            showChevron = false,
-            showHairline = false,
+        GestureRow(OnboardingGesture.Tap, R.string.onboarding_pill_tap, R.string.onboarding_pass_tap_body)
+        GestureRow(OnboardingGesture.Hold, R.string.onboarding_pill_hold, R.string.onboarding_pass_hold_body)
+        GestureRow(OnboardingGesture.Drag, R.string.onboarding_pill_drag, R.string.onboarding_pass_drag_body)
+    }
+
+    if (showSheet) {
+        RestrictedSettingsSheet(
+            returnedFromAppInfo = returnedFromAppInfo,
+            onOpenAppInfo = {
+                leftForAppInfo = true
+                flags.leftForAppInfo = true
+                openAppInfo(context)
+            },
+            onDone = { showSheet = false },
+            onDismiss = { showSheet = false },
         )
     }
 }
 
 @Composable
+private fun ServiceStatusRow(
+    enabled: Boolean,
+    greyed: Boolean,
+    subtitle: String?,
+    onClick: () -> Unit,
+) {
+    val c = Serifu.colors
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.a11y_service_label), style = Serifu.type.body, color = c.text)
+                if (subtitle != null) {
+                    Text(subtitle, style = Serifu.type.caption, color = if (enabled) c.positive else c.textSecondary)
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = if (enabled) {
+                    stringResource(R.string.onboarding_service_state_on)
+                } else {
+                    stringResource(R.string.onboarding_service_state_off)
+                },
+                style = Serifu.type.caption,
+                color = if (enabled) c.positive else c.textSecondary,
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.alpha(if (greyed) 0.4f else 1f)) {
+                SerifuSwitch(checked = enabled)
+            }
+        }
+        Hairline()
+    }
+}
+
+@Composable
+private fun GestureRow(gesture: OnboardingGesture, label: Int, subtitle: Int) {
+    val c = Serifu.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OnboardingGestureIcon(gesture, Modifier.size(28.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(label), style = Serifu.type.body, color = c.text)
+            Text(stringResource(subtitle), style = Serifu.type.caption, color = c.textSecondary)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RestrictedSettingsSheet(
+    returnedFromAppInfo: Boolean,
+    onOpenAppInfo: () -> Unit,
+    onDone: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = Serifu.colors
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = c.bg,
+        contentColor = c.text,
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Serifu.margin)
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                stringResource(R.string.onboarding_restricted_head),
+                style = Serifu.type.headline,
+                color = c.text,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                stringResource(R.string.onboarding_restricted_body),
+                style = Serifu.type.bodySecondary,
+                color = c.textSecondary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stringResource(R.string.onboarding_pass_restricted_note),
+                style = Serifu.type.caption,
+                color = c.textSecondary,
+            )
+            Spacer(Modifier.height(12.dp))
+            RestrictedIllustration(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(150.dp),
+                callout = stringResource(R.string.onboarding_pass_allow_callout),
+            )
+            Spacer(Modifier.height(12.dp))
+            val instructions = listOf(
+                "1" to stringResource(R.string.onboarding_restricted_step1),
+                "2" to stringResource(R.string.onboarding_restricted_step2),
+                "3" to stringResource(R.string.onboarding_restricted_step3),
+            )
+            Hairline()
+            instructions.forEach { (num, step) ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(num, style = Serifu.type.monoSmall, color = c.text, modifier = Modifier.width(28.dp))
+                    Text(step, style = Serifu.type.body, color = c.text)
+                }
+                Hairline()
+            }
+            Spacer(Modifier.height(16.dp))
+            if (returnedFromAppInfo) {
+                ActionButton(stringResource(R.string.done_this), onClick = onDone)
+                Spacer(Modifier.height(8.dp))
+                ActionButton(stringResource(R.string.open_app_info), onClick = onOpenAppInfo, style = ActionStyle.Ghost)
+            } else {
+                ActionButton(stringResource(R.string.open_app_info), onClick = onOpenAppInfo)
+                Spacer(Modifier.height(8.dp))
+                ActionButton(stringResource(R.string.done_this), onClick = onDone, style = ActionStyle.Ghost)
+            }
+        }
+    }
+}
+
+@Composable
 private fun ColumnScope.TryItStep(
-    numbered: Int,
-    totalSteps: Int,
     viewModel: HomeViewModel,
+    onBack: () -> Unit,
+    scrollState: ScrollState,
     onFinish: () -> Unit,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -672,9 +863,12 @@ private fun ColumnScope.TryItStep(
     val apps = rememberLaunchableApps()
     val c = Serifu.colors
     var query by rememberSaveable { mutableStateOf("") }
+    val sampleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) onFinish()
+    }
 
-    // First visit with nothing chosen: switch on the installed manga readers.
-    // Browsers are listed below but never auto-enabled (explicit opt-in).
     var seeded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(apps) {
         if (!seeded && apps.isNotEmpty()) {
@@ -686,38 +880,59 @@ private fun ColumnScope.TryItStep(
         }
     }
 
-    val knownApps = remember(apps, query) {
-        apps.filter { it.packageName in KnownReaders.packages }
-            .filter { query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true) }
-            .sortedBy { it.label.lowercase() }
+    val listed = remember(apps, query) {
+        apps.filter { app ->
+            val matches = query.isBlank() ||
+                app.label.contains(query, ignoreCase = true) ||
+                app.packageName.contains(query, ignoreCase = true)
+            if (!matches) return@filter false
+            query.isNotBlank() || !KnownReaders.isDenied(app.packageName)
+        }
     }
-    val otherApps = remember(apps, query) {
-        apps.filter { it.packageName !in KnownReaders.packages }
-            .filter { query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true) }
-            .sortedBy { it.label.lowercase() }
+    val ambiguous = remember(apps) { KnownReaders.labelsThatNeedPackageId(apps.map { it.label }) }
+    val knownApps = remember(listed) {
+        listed.filter { it.packageName in KnownReaders.packages }.sortedBy { it.label.lowercase() }
     }
+    val otherApps = remember(listed) {
+        listed.filter { it.packageName !in KnownReaders.packages }.sortedBy { it.label.lowercase() }
+    }
+    val hasReaders = settings.readerPackages.isNotEmpty()
 
     StepScaffold(
-        numbered = numbered,
-        totalSteps = totalSteps,
+        numbered = 3,
         head = R.string.onboarding_readers_head,
-        body = R.string.try_body,
+        body = stringResource(R.string.try_body),
+        onBack = onBack,
+        scrollState = scrollState,
         footer = {
-            ActionButton(
-                text = if (settings.readerPackages.isEmpty()) {
-                    stringResource(R.string.onboarding_readers_empty_warn)
-                } else {
-                    stringResource(R.string.finish_setup)
-                },
-                onClick = onFinish,
-                style = if (settings.readerPackages.isEmpty()) ActionStyle.Tonal else ActionStyle.Primary,
-            )
-            Spacer(Modifier.height(8.dp))
+            if (hasReaders) {
+                ActionButton(text = stringResource(R.string.finish_setup), onClick = onFinish)
+                Spacer(Modifier.height(8.dp))
+            }
             ActionButton(
                 text = stringResource(R.string.onboarding_try_sample),
-                onClick = { context.startActivity(Intent(context, TestPageActivity::class.java)) },
+                onClick = {
+                    sampleLauncher.launch(
+                        Intent(context, TestPageActivity::class.java)
+                            .putExtra(FINISH_SETUP_EXTRA, true),
+                    )
+                },
                 style = ActionStyle.Ghost,
             )
+            if (!hasReaders) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.onboarding_readers_empty_warn),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onFinish)
+                        .padding(vertical = 12.dp),
+                    textAlign = TextAlign.Center,
+                    style = Serifu.type.body,
+                    color = c.muted,
+                )
+            }
         },
     ) {
         if (apps.isEmpty()) {
@@ -731,6 +946,28 @@ private fun ColumnScope.TryItStep(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = stringResource(R.string.find_app),
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_search),
+                        contentDescription = stringResource(R.string.onboarding_pass_search),
+                        tint = c.textSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = stringResource(R.string.onboarding_pass_clear),
+                                tint = c.textSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
             )
             if (knownApps.isNotEmpty()) {
                 SectionTitle(stringResource(R.string.onboarding_readers_recommended))
@@ -741,10 +978,11 @@ private fun ColumnScope.TryItStep(
                 )
                 Spacer(Modifier.height(6.dp))
                 Hairline()
-                knownApps.forEach { app ->
+                knownApps.forEachIndexed { index, app ->
                     OnboardingAppRow(
                         app = app,
                         selected = app.packageName in settings.readerPackages,
+                        showPackageId = app.label in ambiguous,
                         onToggle = { isChecked ->
                             viewModel.update { current ->
                                 val next = current.readerPackages.toMutableSet()
@@ -753,15 +991,17 @@ private fun ColumnScope.TryItStep(
                             }
                         },
                     )
+                    if (index != knownApps.lastIndex) Hairline()
                 }
             }
             if (otherApps.isNotEmpty()) {
                 SectionTitle(stringResource(R.string.onboarding_readers_other))
                 Hairline()
-                otherApps.forEach { app ->
+                otherApps.forEachIndexed { index, app ->
                     OnboardingAppRow(
                         app = app,
                         selected = app.packageName in settings.readerPackages,
+                        showPackageId = app.label in ambiguous,
                         onToggle = { isChecked ->
                             viewModel.update { current ->
                                 val next = current.readerPackages.toMutableSet()
@@ -770,6 +1010,7 @@ private fun ColumnScope.TryItStep(
                             }
                         },
                     )
+                    if (index != otherApps.lastIndex) Hairline()
                 }
             }
             if (knownApps.isEmpty() && otherApps.isEmpty()) {
@@ -788,6 +1029,7 @@ private fun ColumnScope.TryItStep(
 private fun OnboardingAppRow(
     app: LaunchableApp,
     selected: Boolean,
+    showPackageId: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
     val c = Serifu.colors
@@ -806,31 +1048,53 @@ private fun OnboardingAppRow(
         Image(
             bitmap = app.icon,
             contentDescription = null,
-            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)),
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(8.dp)),
         )
-        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(horizontal = 14.dp),
+        ) {
             Text(app.label, style = Serifu.type.body, color = c.text)
-            Text(app.packageName, style = Serifu.type.monoTiny, color = c.textSecondary)
+            if (showPackageId) {
+                Text(app.packageName, style = Serifu.type.caption, color = c.textSecondary)
+            }
         }
         SerifuSwitch(checked = selected)
     }
-    Hairline()
+}
+
+private class ResumeFlags {
+    var leftForAppInfo: Boolean = false
+    var openedSettings: Boolean = false
+    var promptedAfterReturn: Boolean = false
 }
 
 private fun needsRestrictedSettings(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < 33) return false
-    val installer = context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName
+    if (Build.VERSION.SDK_INT !in 33..35) return false
+    val installer = try {
+        context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName
+    } catch (_: Throwable) {
+        null
+    }
     return installer == null || installer in PACKAGE_INSTALLERS
 }
 
 internal fun isServiceEnabled(context: Context): Boolean {
     if (app.walsoup.serifu.service.SerifuAccessibilityService.isRunning) return true
     val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager
-    val enabledServices = am?.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK).orEmpty()
+    val enabledServices = am?.getEnabledAccessibilityServiceList(
+        android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK,
+    ).orEmpty()
     if (enabledServices.any {
-        it.resolveInfo.serviceInfo.packageName == context.packageName &&
-            it.resolveInfo.serviceInfo.name.endsWith(".SerifuAccessibilityService")
-    }) return true
+            it.resolveInfo.serviceInfo.packageName == context.packageName &&
+                it.resolveInfo.serviceInfo.name.endsWith(".SerifuAccessibilityService")
+        }
+    ) {
+        return true
+    }
 
     val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
         ?: return false
@@ -852,10 +1116,13 @@ private fun openAppInfo(context: Context) {
         context.startActivity(intent)
     } catch (_: Throwable) {
         try {
-            context.startActivity(Intent(Settings.ACTION_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        } catch (_: Throwable) {}
+            context.startActivity(
+                Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+        } catch (_: Throwable) {
+        }
     }
 }
 

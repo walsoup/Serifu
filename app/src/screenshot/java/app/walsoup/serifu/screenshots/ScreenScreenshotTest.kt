@@ -102,8 +102,8 @@ class ScreenScreenshotTest {
         LanguageModelManager.probeDownloaded = { setOf(japanese, english) }
         LanguageModelManager.fetchPack = { _, _ -> error("screenshot tests must not download models") }
         val app = ApplicationProvider.getApplicationContext<SerifuApp>()
-        // Sideloaded from the shell installer, so the restricted-settings step is the
-        // production branch. Robolectric otherwise throws from getInstallSourceInfo.
+        // Sideloaded from the shell installer. Restricted settings is a sheet on
+        // Android 13–15, so this SDK 36 capture stays on the accessibility step.
         shadowOf(app.packageManager).setInstallSourceInfo(
             app.packageName,
             "com.android.shell",
@@ -230,7 +230,7 @@ class ScreenScreenshotTest {
             Shot("onboarding-3", onboarding) { viewModel ->
                 OnboardingScreen(step = 3, viewModel = viewModel, onStep = {}, onBack = {}, onHome = {})
             },
-            Shot("onboarding-4", onboarding) { viewModel ->
+            Shot("onboarding-4", tryIt) { viewModel ->
                 OnboardingScreen(step = 4, viewModel = viewModel, onStep = {}, onBack = {}, onHome = {})
             },
             Shot("onboarding-4-small", onboarding) { viewModel ->
@@ -245,7 +245,7 @@ class ScreenScreenshotTest {
                 ) {
                     Box(Modifier.width(360.dp).fillMaxHeight()) {
                         OnboardingScreen(
-                            step = 4,
+                            step = 3,
                             viewModel = viewModel,
                             onStep = {},
                             onBack = {},
@@ -255,8 +255,8 @@ class ScreenScreenshotTest {
                     }
                 }
             },
-            Shot("onboarding-5", tryIt) { viewModel ->
-                OnboardingScreen(step = 5, viewModel = viewModel, onStep = {}, onBack = {}, onHome = {})
+            Shot("onboarding-5", onboarding) { viewModel ->
+                OnboardingScreen(step = 4, viewModel = viewModel, onStep = {}, onBack = {}, onHome = {})
             },
             Shot("languages", ready) { viewModel ->
                 LanguagesScreen(viewModel = viewModel, onBack = {}, onOpenEngine = {})

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="onboarding_pass_start">Start setup</string>
+    <string name="onboarding_pass_preview">1. Languages · 2. Accessibility · 3. Reader apps</string>
+    <string name="onboarding_pass_ocr_note">The model download is about 35 MB and one time</string>
+    <string name="onboarding_pass_languages">Languages</string>
+    <string name="onboarding_pass_privacy">Serifu reads panels locally via Android Accessibility. Screenshots never leave your phone; if you enable AI translation later, only detected text is sent.</string>
+    <string name="onboarding_pass_capture_off">Live capture stays off until accessibility is enabled</string>
+    <string name="onboarding_pass_cellular">Download over cellular? (%1$d MB)</string>
+    <string name="onboarding_pass_download">Download</string>
+    <string name="onboarding_pass_ready">%1$s → %2$s packs are already on this phone</string>
+    <string name="onboarding_pass_tap_body">Translate this page</string>
+    <string name="onboarding_pass_hold_body">Open options</string>
+    <string name="onboarding_pass_drag_body">Move the pill out of the way</string>
+    <string name="onboarding_pass_restricted_note">The menu often appears only after you tap the greyed-out switch, especially on Samsung.</string>
+    <string name="onboarding_pass_allow_callout">Allow restricted settings</string>
+    <string name="onboarding_pass_search">Search</string>
+    <string name="onboarding_pass_clear">Clear</string>
+</resources>
