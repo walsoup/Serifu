@@ -203,6 +203,34 @@ class BergamotModelManagerTest {
     }
 
     @Test
+    fun onDiskBytesUsesExtractedFilesNotCatalogTransfer() {
+        val context = RuntimeEnvironment.getApplication()
+        val dir = File(context.filesDir, "bergamot/ja-en/tiny")
+        dir.mkdirs()
+        File(dir, "model.jaen.bin").writeBytes(ByteArray(2000))
+        File(dir, "lex.jaen.bin").writeBytes(ByteArray(500))
+        File(dir, "vocab.jaen.spm").writeBytes(ByteArray(300))
+        val manager = BergamotModelManager(context)
+        val route = ModelRoute.Direct(
+            ModelFiles(
+                from = "ja",
+                to = "en",
+                architecture = "tiny",
+                version = "1",
+                files = listOf(
+                    ModelFile("model.jaen.bin", "model", "", compressedSize = 100, compressedHash = "", decompressedSize = 2000, decompressedHash = ""),
+                    ModelFile("lex.jaen.bin", "lex", "", compressedSize = 50, compressedHash = "", decompressedSize = 500, decompressedHash = ""),
+                    ModelFile("vocab.jaen.spm", "vocab", "", compressedSize = 40, compressedHash = "", decompressedSize = 300, decompressedHash = ""),
+                ),
+                totalBytes = 190,
+            ),
+        )
+        assertEquals(2800L, manager.onDiskBytes(route))
+        assertEquals(190L, manager.fetchBytes(route))
+        assertTrue(manager.onDiskBytes(route) != route.totalBytes)
+    }
+
+    @Test
     fun pivotProgressKeepsFinishedLeg() {
         val context = RuntimeEnvironment.getApplication()
         val manager = BergamotModelManager(context)
