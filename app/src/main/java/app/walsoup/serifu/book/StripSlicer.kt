@@ -54,19 +54,87 @@ object StripSlicer {
             if (slice.yOffset == 0) return lines
             return lines.map { offsetLine(it, slice.yOffset) }
         }
-        val stitched = mutableListOf<OcrLine>()
+        data class Entry(
+            val line: OcrLine,
+            val edgeMargin: Int,
+        )
+        val stitched = mutableListOf<Entry>()
         for ((slice, lines) in slicesWithLines) {
             for (line in lines) {
                 val shifted = offsetLine(line, slice.yOffset)
-                val duplicate = stitched.any { existing ->
-                    existing.text == shifted.text && iou(existing.box, shifted.box) >= 0.4f
+                // Distance from the nearer horizontal slice edge: lines well inside a
+                // slice are far less likely to be seam-clipped than edge-touching lines.
+                val edgeMargin = min(line.box.top, slice.height - line.box.bottom).coerceAtLeast(0)
+                val dupIdx = stitched.indexOfFirst { (existing, _) ->
+                    isSeamDuplicate(existing, shifted)
                 }
-                if (!duplicate) {
-                    stitched.add(shifted)
+                if (dupIdx < 0) {
+                    stitched.add(Entry(shifted, edgeMargin))
+                } else {
+                    val prev = stitched[dupIdx]
+                    if (isBetter(shifted, edgeMargin, prev.line, prev.edgeMargin)) {
+                        stitched[dupIdx] = Entry(shifted, edgeMargin)
+                    }
                 }
             }
         }
-        return stitched
+        return stitched.map { it.line }
+    }
+
+    private fun isSeamDuplicate(a: OcrLine, b: OcrLine): Boolean {
+        val overlap = iou(a.box, b.box)
+        if (overlap >= 0.65f) return true
+        val containment = containmentRatio(a.box, b.box)
+        if (overlap < 0.35f && containment < 0.70f) return false
+        val ta = a.text.trim()
+        val tb = b.text.trim()
+        if (ta == tb) return true
+        if (ta.isEmpty() || tb.isEmpty()) return false
+        val lenRatio = min(ta.length, tb.length).toFloat() / max(ta.length, tb.length).toFloat()
+        if ((ta.contains(tb) || tb.contains(ta)) && (overlap >= 0.50f || lenRatio >= 0.75f)) return true
+        return textSimilarity(ta, tb) >= 0.65f
+    }
+
+    private fun isBetter(
+        cand: OcrLine,
+        candMargin: Int,
+        prev: OcrLine,
+        prevMargin: Int,
+    ): Boolean {
+        val candLen = cand.text.trim().length
+        val prevLen = prev.text.trim().length
+        if (candLen != prevLen) return candLen > prevLen
+        if (candMargin != prevMargin) return candMargin > prevMargin
+        return cand.confidence > prev.confidence
+    }
+
+    private fun textSimilarity(a: String, b: String): Float {
+        val maxLen = max(a.length, b.length)
+        if (maxLen == 0) return 1f
+        val prev = IntArray(b.length + 1) { it }
+        val curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = min(min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost)
+            }
+            System.arraycopy(curr, 0, prev, 0, prev.size)
+        }
+        return 1f - prev[b.length].toFloat() / maxLen.toFloat()
+    }
+
+    private fun containmentRatio(a: IntRect, b: IntRect): Float {
+        val interLeft = max(a.left, b.left)
+        val interTop = max(a.top, b.top)
+        val interRight = min(a.right, b.right)
+        val interBottom = min(a.bottom, b.bottom)
+        if (interRight <= interLeft || interBottom <= interTop) return 0f
+        val interArea = (interRight - interLeft).toFloat() * (interBottom - interTop).toFloat()
+        val areaA = (a.right - a.left).coerceAtLeast(0).toFloat() * (a.bottom - a.top).coerceAtLeast(0).toFloat()
+        val areaB = (b.right - b.left).coerceAtLeast(0).toFloat() * (b.bottom - b.top).coerceAtLeast(0).toFloat()
+        val smaller = min(areaA, areaB)
+        return if (smaller <= 0f) 0f else interArea / smaller
     }
 
     private fun offsetLine(line: OcrLine, yOffset: Int): OcrLine {

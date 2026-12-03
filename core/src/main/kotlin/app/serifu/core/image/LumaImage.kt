@@ -66,6 +66,36 @@ object LumaMath {
         return LumaImage(outW, outH, bytes)
     }
 
+    /**
+     * Box-downsamples an existing [LumaImage] by [factor], avoiding repeated
+     * full-resolution RGB reads when building the 1x -> 4x -> 16x pyramid.
+     */
+    fun downsampleLuma(src: LumaImage, factor: Int): LumaImage {
+        require(factor >= 1)
+        val outW = (src.width / factor).coerceAtLeast(1)
+        val outH = (src.height / factor).coerceAtLeast(1)
+        val bytes = ByteArray(outW * outH)
+        for (oy in 0 until outH) {
+            val y0 = oy * factor
+            val y1 = minOf(y0 + factor, src.height)
+            for (ox in 0 until outW) {
+                val x0 = ox * factor
+                val x1 = minOf(x0 + factor, src.width)
+                var sum = 0
+                var count = 0
+                for (y in y0 until y1) {
+                    val row = y * src.width
+                    for (x in x0 until x1) {
+                        sum += src.bytes[row + x].toInt() and 0xFF
+                        count++
+                    }
+                }
+                bytes[oy * outW + ox] = (if (count == 0) 0 else sum / count).toByte()
+            }
+        }
+        return LumaImage(outW, outH, bytes)
+    }
+
     fun isSecureBlack(image: LumaImage): Boolean {
         val n = image.bytes.size
         if (n == 0) return false

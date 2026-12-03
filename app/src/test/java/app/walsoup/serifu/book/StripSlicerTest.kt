@@ -47,4 +47,18 @@ class StripSlicerTest {
         assertEquals("World", stitched[1].text)
         assertEquals(1940, stitched[1].box.top)
     }
+
+    @Test
+    fun `stitchOcrLines deduplicates seam lines with 1-char OCR drift and keeps stronger reading`() {
+        val s1 = StripSlice(yOffset = 0, height = 1600)
+        val s2 = StripSlice(yOffset = 1440, height = 1600)
+        // Edge-clipped in slice 1 (top=1540, only 20px from bottom edge, dropped punctuation)
+        val seam1 = OcrLine("おはようございます", IntRect(100, 1540, 220, 1580), 0.78f, 0f, "ja", emptyList())
+        // Clean interior reading in slice 2 (top=100, 100px from top edge, full text)
+        val seam2 = OcrLine("おはようございます！", IntRect(102, 100, 222, 140), 0.94f, 0f, "ja", emptyList())
+
+        val stitched = StripSlicer.stitchOcrLines(listOf(s1 to listOf(seam1), s2 to listOf(seam2)))
+        assertEquals(1, stitched.size)
+        assertEquals("おはようございます！", stitched.single().text)
+    }
 }

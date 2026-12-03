@@ -566,6 +566,12 @@ class TranslationCoordinator(
                 // View reads are Main-only; snapshot before the Default-bound pipeline call.
                 val pillRect = withContext(Dispatchers.Main) { overlays.pillRectOnScreen() }
                 if (generation != state.generation) return
+                val safeBounds = app.serifu.core.geometry.IntRect(
+                    0,
+                    topInset.coerceIn(0, frameH),
+                    frameW,
+                    (frameH - bottomInset).coerceIn(topInset.coerceIn(0, frameH), frameH),
+                ).takeIf { !it.isEmpty }
                 val lettered = try {
                     pipeline.letter(
                         lines = lines,
@@ -574,6 +580,7 @@ class TranslationCoordinator(
                         pill = pillRect,
                         previousLines = previousLines,
                         now = clock,
+                        safeBounds = safeBounds,
                     )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -660,7 +667,7 @@ class TranslationCoordinator(
                         lettered.request != null &&
                         lettered.outcome != null
                     ) {
-                        launchProgressiveAiUpgrade(generation, fingerprint, frameW, frameH, frame.rotation, lettered)
+                        launchProgressiveAiUpgrade(generation, fingerprint, frameW, frameH, frame.rotation, lettered, safeBounds)
                     }
                 }
                 return
@@ -699,6 +706,7 @@ class TranslationCoordinator(
         frameH: Int,
         rotation: Int,
         lettered: PagePipeline.Lettering,
+        safeBounds: app.serifu.core.geometry.IntRect? = null,
     ) {
         val request = lettered.request ?: return
         val outcome = lettered.outcome ?: return
@@ -717,6 +725,7 @@ class TranslationCoordinator(
                     retiled = lettered.retiled,
                     outcome = outcome,
                     settings = settings,
+                    safeBounds = safeBounds,
                 )
                 val aiMs = (clock() - aiStart).coerceAtLeast(0)
                 if (generation == state.generation && upgraded != null) {
@@ -914,6 +923,11 @@ class TranslationCoordinator(
                     cleanPath = bubble.cleanPath?.let { src ->
                         android.graphics.Path(src).apply { offset(0f, dyPx.toFloat()) }
                     },
+                    textOutlineColor = bubble.textOutlineColor,
+                    textOutlineWidthPx = bubble.textOutlineWidthPx,
+                    softFeatherPx = bubble.softFeatherPx,
+                    clipToClean = bubble.clipToClean,
+                    overhangPadPx = bubble.overhangPadPx,
                 ),
             )
         }
@@ -925,6 +939,10 @@ class TranslationCoordinator(
             rotation = prev.rotation,
             sourceLines = prev.sourceLines,
             debugLines = emptyList(),
+            debugClusters = prev.debugClusters,
+            debugWalls = prev.debugWalls,
+            debugDropped = prev.debugDropped,
+            density = prev.density,
         )
     }
 

@@ -48,7 +48,7 @@ object LineFilter {
                     return@mapNotNull null
                 }
             }
-            if (pill != null && !pill.isEmpty && pill.contains(box)) return@mapNotNull null
+            if (pill != null && !pill.isEmpty && overlapsPill(box, pill)) return@mapNotNull null
             val orientation = orientationOf(line)
             FilteredLine(
                 line = line,
@@ -57,6 +57,16 @@ object LineFilter {
                 rotated = isOffAxis(line.angleDeg),
             )
         }
+    }
+
+    private fun overlapsPill(box: IntRect, pill: IntRect): Boolean {
+        if (pill.contains(box)) return true
+        val inter = pill.intersect(box)
+        if (inter.isEmpty) return false
+        val boxArea = box.width.toLong() * box.height.toLong()
+        if (boxArea <= 0L) return false
+        val interArea = inter.width.toLong() * inter.height.toLong()
+        return interArea.toFloat() / boxArea.toFloat() >= Tuning.PILL_OVERLAP_DROP_FRACTION
     }
 
     /**

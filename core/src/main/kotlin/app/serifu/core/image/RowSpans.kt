@@ -3,12 +3,15 @@ package app.serifu.core.image
 import app.serifu.core.geometry.IntRect
 
 /**
- * Binary mask of a bubble interior stored as one horizontal span per row.
+ * Binary mask of a bubble interior stored as horizontal spans per row.
  * Coordinates are in the space the flood fill ran in (quarter-scale luma
  * pixels). [x0]/[y0] is the origin of the search bound B in that space.
  * Empty rows hold minX = -1.
  *
- * plan.md 10.9 step 6.
+ * [rowSegments], when present, stores all disjoint contiguous inclusive
+ * `[lo0, hi0, lo1, hi1, ...]` spans for each row (in absolute quarter coords),
+ * preserving concavities and double-lobed/conjoined bubble notches without
+ * bridging across exterior artwork.
  */
 class RowSpans(
     val x0: Int,
@@ -18,16 +21,38 @@ class RowSpans(
     val minX: IntArray,
     val maxX: IntArray,
     val scale: Int = 4,
+    val rowSegments: Array<IntArray>? = null,
 ) {
     init {
         require(width > 0 && height > 0)
         require(minX.size == height && maxX.size == height)
+        require(rowSegments == null || rowSegments.size == height)
     }
 
     fun isEmptyRow(row: Int): Boolean = minX[row] < 0 || maxX[row] < minX[row]
 
+    /** Disjoint inclusive `[lo, hi]` pairs for [row] in absolute mask coordinates. */
+    fun segmentsOf(row: Int): IntArray {
+        val segs = rowSegments?.get(row)
+        if (segs != null) return segs
+        if (isEmptyRow(row)) return EMPTY_SEGMENTS
+        return intArrayOf(minX[row], maxX[row])
+    }
+
     fun filledCount(): Long {
         var total = 0L
+        val segs = rowSegments
+        if (segs != null) {
+            for (row in 0 until height) {
+                val r = segs[row]
+                var i = 0
+                while (i + 1 < r.size) {
+                    if (r[i + 1] >= r[i]) total += (r[i + 1] - r[i] + 1)
+                    i += 2
+                }
+            }
+            return total
+        }
         for (row in 0 until height) {
             if (!isEmptyRow(row)) total += (maxX[row] - minX[row] + 1)
         }
@@ -67,5 +92,9 @@ class RowSpans(
             box.right * scale,
             box.bottom * scale,
         )
+    }
+
+    private companion object {
+        val EMPTY_SEGMENTS = IntArray(0)
     }
 }

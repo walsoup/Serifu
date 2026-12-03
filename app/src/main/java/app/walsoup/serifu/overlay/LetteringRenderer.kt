@@ -11,6 +11,8 @@ import android.text.Layout
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristic
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.style.StyleSpan
 import android.util.TypedValue
@@ -18,18 +20,37 @@ import app.serifu.core.Tuning
 import app.serifu.core.geometry.IntRect
 import app.serifu.core.layout.BalloonBreak
 import app.serifu.core.layout.BubbleClean
+import app.serifu.core.layout.CleanContour
 import app.serifu.core.layout.MeasuredLine
+import app.serifu.core.layout.StyledText
 import app.serifu.core.layout.TextFitSearch
 import app.serifu.core.model.BubbleKind
+import app.serifu.core.model.LetteringFont
 import app.serifu.core.model.SfxMode
+import app.serifu.core.vision.ColorSampler
 import app.serifu.core.vision.OcrLine
 import app.serifu.core.vision.SpeechBubbleCluster
 import app.walsoup.serifu.settings.Settings
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Builds fitted layouts off the main thread. The canvas only draws the result.
+ *
+ * Guarantees:
+ * - Organic contour-following cleaning & centered oval/diamond text shaping so
+ *   bubble borders stay razor-sharp and never get painted over by rectangles.
+ * - Zero silent clipping (3-phase fit + safe viewport-clamped overflow rescue).
+ * - Seamless local-fill + concentric feather + adaptive contrast halo for FREE_TEXT.
+ * - Crisp drawn border preservation for rectangular CAPTION boxes.
+ * - Resolution-independent density scaling via [densityOverride] for whole-book baking.
+ * - Multi-pass 2D collision resolution so neighboring texts never overlap.
  */
 class LetteringRenderer(context: Context) {
     private val appContext = context.applicationContext
@@ -45,24 +66,46 @@ class LetteringRenderer(context: Context) {
         debugClusters: List<SpeechBubbleCluster> = clusters,
         debugWalls: List<Pair<IntRect, IntRect>> = emptyList(),
         debugDropped: List<OcrLine> = emptyList(),
+        densityOverride: Float? = null,
+        safeBounds: IntRect? = null,
     ): RenderPage {
+        val metrics = appContext.resources.displayMetrics
+        val dpScale = (densityOverride ?: metrics.density).coerceAtLeast(0.5f)
+        val spScale = (densityOverride ?: TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            1f,
+            metrics,
+        )).coerceAtLeast(0.5f)
+        val frameRect = RectF(0f, 0f, frameW.toFloat().coerceAtLeast(1f), frameH.toFloat().coerceAtLeast(1f))
+        val viewport = if (safeBounds != null && !safeBounds.isEmpty) {
+            RectF(
+                safeBounds.left.toFloat().coerceIn(0f, frameRect.right),
+                safeBounds.top.toFloat().coerceIn(0f, frameRect.bottom),
+                safeBounds.right.toFloat().coerceIn(0f, frameRect.right),
+                safeBounds.bottom.toFloat().coerceIn(0f, frameRect.bottom),
+            ).takeIf { it.width() > 32f && it.height() > 32f } ?: frameRect
+        } else {
+            frameRect
+        }
+
         val english = settings.targetLanguage.equals("en", ignoreCase = true)
-        val bubbles = ArrayList<RenderBubble>()
+        val bubbles = ArrayList<RenderBubble>(clusters.size)
         for (cluster in clusters) {
             val raw = translations[cluster.id]?.trim().orEmpty()
             if (raw.isEmpty()) continue
             if (cluster.kind == BubbleKind.SFX && settings.sfxMode == SfxMode.OFF) continue
             val caps = settings.classicCaps && english
-            val styled = style(raw, caps)
+            val styled = StyledText.parse(raw, caps)
+            if (styled.plain.isBlank()) continue
             bubbles.add(
                 when (cluster.kind) {
-                    BubbleKind.SFX -> sfx(cluster, styled, settings, frameW, frameH)
-                    BubbleKind.FREE_TEXT -> tag(cluster, styled, settings, frameW, frameH, seamless = false)
-                    BubbleKind.DIALOGUE, BubbleKind.CAPTION -> dialogue(cluster, raw, caps, settings, frameW, frameH)
+                    BubbleKind.SFX -> sfx(cluster, styled, settings, dpScale, spScale, frameRect, viewport)
+                    BubbleKind.FREE_TEXT -> freeText(cluster, styled, caps, settings, dpScale, spScale, frameRect, viewport)
+                    BubbleKind.DIALOGUE, BubbleKind.CAPTION -> dialogue(cluster, styled, caps, settings, dpScale, spScale, frameRect, viewport)
                 },
             )
         }
-        markOverlaps(bubbles)
+        resolveOverlaps(bubbles, dpScale, frameRect, viewport)
         return RenderPage(
             bubbles = bubbles,
             frameW = frameW,
@@ -73,255 +116,712 @@ class LetteringRenderer(context: Context) {
             debugClusters = debugClusters,
             debugWalls = debugWalls,
             debugDropped = debugDropped,
+            density = dpScale,
         )
     }
 
     private fun dialogue(
         cluster: SpeechBubbleCluster,
-        raw: String,
+        styled: StyledText,
         caps: Boolean,
         settings: Settings,
-        frameW: Int,
-        frameH: Int,
+        dpScale: Float,
+        spScale: Float,
+        frameRect: RectF,
+        viewport: RectF,
     ): RenderBubble {
-        val paint = letteringPaint(settings, cluster.textColor)
-        val display = if (caps) raw.uppercase(Locale.ENGLISH) else raw
-        val safe = cluster.letteringRect.toRectF()
-        val contours = if (cluster.kind == BubbleKind.DIALOGUE) {
-            cluster.bubbleMask?.let { BubbleClean.contours(it, cluster.unionRect) }
+        val fillColor = withAlpha(cluster.fillColor, Tuning.FILL_ALPHA)
+        val textColor = ColorSampler.textColorFor(fillColor)
+        val paint = letteringPaint(settings, textColor)
+        val charPack = isCharPackTarget(settings.targetLanguage, styled.plain)
+        val textDir = textDirectionFor(settings.targetLanguage, styled.plain)
+        val includePad = needsIncludePad(styled.plain)
+        val coverRect = cluster.coverRect.toRectF()
+
+        val isCaption = cluster.kind == BubbleKind.CAPTION
+        val contours: List<CleanContour>? = if (!isCaption) {
+            cluster.bubbleMask?.let { BubbleClean.contours(it, cluster.coverRect) }
         } else {
             null
         }
         val clean = contours?.let { pathOf(it) }
         val organic = clean != null && !clean.isEmpty
-        val cjk = isCjkTarget(settings.targetLanguage)
-        fun laidOut(size: Float, width: Float): StaticLayout {
-            paint.textSize = size
-            paint.letterSpacing = tracking(display, caps)
-            val broken = BalloonBreak.lines(display, width, { paint.measureText(it) }, cjk)
-            val joined = if (broken.isEmpty()) display else broken.joinToString("\n")
-            return layout(style(joined, classicCaps = false), paint, width, leading(broken.size))
+
+        // For rectangular captions with a detected mask, inset the fill inside
+        // the mask frame so the manga's drawn black box border stays razor-crisp.
+        val captionInterior: RectF? = if (isCaption && cluster.bubbleMask != null) {
+            cluster.bubbleMask!!.boundingBoxFrame()?.toRectF()?.let { maskBox ->
+                val borderInset = Tuning.CAPTION_BORDER_INSET_PX * (dpScale / 3f).coerceAtLeast(0.75f)
+                val inset = RectF(maskBox)
+                if (inset.width() > borderInset * 4f && inset.height() > borderInset * 4f) {
+                    inset.inset(borderInset, borderInset)
+                }
+                inset.union(coverRect)
+                inset.intersect(frameRect)
+                inset
+            }
+        } else {
+            null
         }
-        // The text never leaves the lettering box. Binary-search the largest size
-        // whose wrapped text fits inside it (~7 layouts, not ~28); no growing past it.
-        val box = safe
-        val boxWidth = box.width().coerceAtLeast(1f)
-        val floor = sp(Tuning.ABSOLUTE_MIN_FONT_SP)
-        val ceiling = sp(settings.maxFontSp)
-        val fit = TextFitSearch.fit(boxWidth, box.height().coerceAtLeast(1f), floor, ceiling, floor) { size, width ->
-            val trial = laidOut(size, width)
-            // Character breaks are correct wrapping for CJK, not overflow.
-            MeasuredLine(trial.height.toFloat(), !cjk && midWordBreak(trial))
+
+        // For organic dialogue bubbles, compute the true visual interior box of the
+        // lobe containing the source text so lettering sits dead-center in the oval
+        // instead of skewed toward a narrow vertical CJK column.
+        val organicBox: RectF? = if (organic) {
+            computeOrganicInteriorBox(contours, coverRect, dp(2f, dpScale))
+        } else {
+            null
         }
-        val fitted = laidOut(fit.sizePx, boxWidth)
-        val patch = RectF(cluster.patchRect.toRectF())
-        patch.union(cluster.unionRect.toRectF())
-        if (!organic) patch.union(box)
-        val origin = PointF(
-            box.left + (box.width() - fitted.width) / 2f,
-            box.top + (box.height() - fitted.height) / 2f,
-        )
+
+        val safeBox = when {
+            captionInterior != null -> {
+                val pad = dp(3f, dpScale)
+                val inner = RectF(captionInterior)
+                if (inner.width() > pad * 4f && inner.height() > pad * 4f) inner.inset(pad, pad)
+                inner
+            }
+            organicBox != null -> RectF(organicBox)
+            else -> RectF(cluster.letteringRect.toRectF())
+        }
+        if (safeBox.width() < 1f) safeBox.right = safeBox.left + 1f
+        if (safeBox.height() < 1f) safeBox.bottom = safeBox.top + 1f
+
+        val contourBounds: RectF? = if (organic) {
+            RectF().also { clean.computeBounds(it, true) }
+        } else {
+            null
+        }
+
+        fun overhangFor(sizePx: Float): Float {
+            val factor = if (settings.letteringFont == LetteringFont.PATRICK_HAND || styled.boldRanges.isNotEmpty()) {
+                0.10f
+            } else {
+                0.06f
+            }
+            return ceil(sizePx * factor)
+        }
+
+        fun buildLayout(
+            sizePx: Float,
+            widthPx: Float,
+            tightMode: Boolean = false,
+            shapedContours: List<CleanContour>? = null,
+            centerX: Float = safeBox.centerX(),
+            centerY: Float = safeBox.centerY(),
+        ): StaticLayout {
+            paint.textSize = sizePx
+            paint.letterSpacing = if (tightMode) 0f else tracking(styled.plain, caps)
+            // Use StaticLayout's exact desired-width measurer (accounts for bold spans,
+            // fake-bold synthesis, kerning, and letter-spacing identically to StaticLayout!).
+            val hasBold = styled.boldRanges.isNotEmpty()
+            val measureFn: (String) -> Float = { segment ->
+                measureSegmentExact(segment, hasBold, paint)
+            }
+            val broken = if (shapedContours != null && shapedContours.isNotEmpty()) {
+                shapeLinesForContour(
+                    styled = styled,
+                    fallbackWidth = widthPx,
+                    sizePx = sizePx,
+                    centerX = centerX,
+                    centerY = centerY,
+                    contours = shapedContours,
+                    wallPadPx = dp(2f, dpScale),
+                    measure = measureFn,
+                    charPack = charPack,
+                )
+            } else {
+                BalloonBreak.lines(styled.plain, widthPx, measureFn, charPack)
+            }
+            val joined = if (broken.isEmpty()) styled.plain else broken.joinToString("\n")
+            val spannable = toSpannable(joined, styled.remapToBroken(joined))
+            val lead = if (tightMode) min(leading(broken.size), 0.86f) else leading(broken.size)
+            // Ensure StaticLayout's column width accommodates the widest broken line cleanly
+            // without unexpected 1px wraps onto trailing punctuation. For contour-shaped
+            // ovals, equator lines can legitimately be wider than the pinched safeBox width
+            // (and fitsInContour verifies every line's exact bounds against the oval walls).
+            var maxBrokenW = widthPx
+            if (broken.isNotEmpty()) {
+                val shaped = shapedContours != null && shapedContours.isNotEmpty()
+                for (line in broken) {
+                    val wLine = measureFn(line)
+                    if (wLine > maxBrokenW && (shaped || wLine <= widthPx + dp(2f, dpScale))) {
+                        maxBrokenW = wLine
+                    }
+                }
+            }
+            return layout(spannable, paint, maxBrokenW, lead, textDir, includePad)
+        }
+
+        fun fitsInContour(
+            trial: StaticLayout,
+            cx: Float,
+            cy: Float,
+            activeContours: List<CleanContour>,
+            tightEdge: Boolean = false,
+        ): Boolean {
+            val ox = cx - trial.width / 2f
+            val oy = cy - trial.height / 2f
+            val edgeMargin = dp(if (tightEdge) 0.5f else 1.5f, dpScale)
+            for (i in 0 until trial.lineCount) {
+                val lLeft = ox + trial.getLineLeft(i) - edgeMargin
+                val lRight = ox + trial.getLineRight(i) + edgeMargin
+                if (lRight <= lLeft) continue
+                val topY = oy + trial.getLineTop(i) + 1.5f
+                val midY = oy + (trial.getLineTop(i) + trial.getLineBottom(i)) / 2f
+                val botY = oy + trial.getLineBottom(i) - 1.5f
+                for (y in floatArrayOf(topY, midY, botY)) {
+                    val span = BubbleClean.safeSpanAtY(activeContours, y, preferCenterX = cx, insetPx = if (tightEdge) 0f else 0.5f)
+                        ?: return false
+                    if (lLeft < span.first || lRight > span.second) return false
+                }
+            }
+            return true
+        }
+
+        val minPrefPx = sp(settings.minFontSp, spScale)
+        val maxPrefPx = sp(settings.maxFontSp, spScale)
+        val absMinPx = sp(Tuning.ABSOLUTE_MIN_FONT_SP, spScale)
+        val emergencyMinPx = sp(Tuning.EMERGENCY_MIN_FONT_SP, spScale)
+
+        val baseW = safeBox.width().coerceAtLeast(1f)
+        val baseH = safeBox.height().coerceAtLeast(1f)
+        val cx = safeBox.centerX()
+        val cy = safeBox.centerY()
+
+        var chosenLayout: StaticLayout? = null
+        var chosenBox = RectF(safeBox)
+        var fitsInsideClean = organic
+
+        // Phase 1: Binary-search [minFontSp, maxFontSp] inside the bubble's safe interior
+        // (with contour-aware shaping & verification for organic bubbles).
+        val phase1 = TextFitSearch.searchExact(baseW, baseH, minPrefPx, maxPrefPx) { size, width ->
+            val trial = buildLayout(size, width, tightMode = false, shapedContours = contours, centerX = cx, centerY = cy)
+            val contourOk = !organic || fitsInContour(trial, cx, cy, contours)
+            val widthOk = organic || maxLineWidth(trial) <= width + dp(2f, dpScale)
+            val breakBad = !charPack && midWordBreak(trial)
+            MeasuredLine(
+                heightPx = if (contourOk && widthOk) trial.height.toFloat() else Float.MAX_VALUE,
+                midWordBreak = breakBad || !widthOk,
+            )
+        }
+        if (phase1 != null) {
+            chosenLayout = buildLayout(phase1.sizePx, baseW, tightMode = false, shapedContours = contours, centerX = cx, centerY = cy)
+        }
+
+        // Phase 2: Try full interior contour dimensions at [minFontSp, maxFontSp] FIRST
+        // (respecting user accessibility minFontSp). Under default minFontSp, allow shrinking
+        // to ABSOLUTE_MIN_FONT_SP inside a narrow bubble before punching past its borders;
+        // if the user explicitly raised minFontSp (> default) for accessibility, prefer expanding.
+        val userRaisedMinFont = settings.minFontSp > Tuning.MIN_FONT_SP_DEFAULT
+        var phase3Overflowed = false
+        if (chosenLayout == null) {
+            val phase2Box = if (organic && contourBounds != null) {
+                val inset = dp(2f, dpScale)
+                val fullLobe = computeOrganicInteriorBox(contours, coverRect, inset, heightFraction = 0.88f)
+                    ?: contourBounds
+                if (fullLobe.width() >= safeBox.width() || fullLobe.height() >= safeBox.height()) fullLobe else safeBox
+            } else {
+                safeBox
+            }
+            val p2W = phase2Box.width().coerceAtLeast(1f)
+            val p2H = phase2Box.height().coerceAtLeast(1f)
+            val p2Cx = phase2Box.centerX()
+            val p2Cy = phase2Box.centerY()
+            val phase2Pref = if (organic) {
+                TextFitSearch.searchExact(p2W, p2H, minPrefPx, maxPrefPx) { size, width ->
+                    val trial = buildLayout(size, width, tightMode = true, shapedContours = contours, centerX = p2Cx, centerY = p2Cy)
+                    val contourOk = fitsInContour(trial, p2Cx, p2Cy, contours)
+                    MeasuredLine(
+                        heightPx = if (contourOk) trial.height.toFloat() else Float.MAX_VALUE,
+                        midWordBreak = !charPack && midWordBreak(trial),
+                    )
+                }
+            } else {
+                null
+            }
+            if (phase2Pref != null) {
+                chosenBox = RectF(phase2Box)
+                chosenLayout = buildLayout(phase2Pref.sizePx, p2W, tightMode = true, shapedContours = contours, centerX = p2Cx, centerY = p2Cy)
+            } else if (organic || !userRaisedMinFont) {
+                // Shrink down to emergencyMinPx inside the bubble's safe interior before
+                // ever punching a white rectangle through a narrow bubble's drawn borders.
+                val shrinkFloor = emergencyMinPx
+                val phase2Shrink = TextFitSearch.searchExact(p2W, p2H, shrinkFloor, minPrefPx) { size, width ->
+                    val trial = buildLayout(size, width, tightMode = true, shapedContours = contours, centerX = p2Cx, centerY = p2Cy)
+                    val contourOk = !organic || fitsInContour(trial, p2Cx, p2Cy, contours, tightEdge = true)
+                    val widthOk = organic || maxLineWidth(trial) <= width + dp(2f, dpScale)
+                    MeasuredLine(
+                        heightPx = if (contourOk && widthOk) trial.height.toFloat() else Float.MAX_VALUE,
+                        midWordBreak = (!charPack && midWordBreak(trial)) || !widthOk,
+                    )
+                }
+                if (phase2Shrink != null) {
+                    chosenBox = RectF(phase2Box)
+                    chosenLayout = buildLayout(phase2Shrink.sizePx, p2W, tightMode = true, shapedContours = contours, centerX = p2Cx, centerY = p2Cy)
+                }
+            }
+        }
+
+        // Phase 3: Overflow rescue — tries minPrefPx widened/taller BEFORE dropping below
+        // settings.minFontSp, then shrinks to emergencyMinPx (never below) so zero text clips!
+        if (chosenLayout == null) {
+            phase3Overflowed = true
+            val maxAvailW = (viewport.width() - dp(8f, dpScale)).coerceAtLeast(baseW)
+            val maxAvailH = (viewport.height() - dp(8f, dpScale)).coerceAtLeast(baseH)
+            val fit = TextFitSearch.fit(baseW, baseH, minPrefPx, maxPrefPx, absMinPx) { size, width ->
+                val cappedW = width.coerceAtMost(maxAvailW)
+                val trial = buildLayout(size, cappedW, tightMode = true)
+                val widthOk = maxLineWidth(trial) <= cappedW + dp(2f, dpScale)
+                MeasuredLine(trial.height.toFloat(), (!charPack && midWordBreak(trial)) || !widthOk)
+            }
+            var finalW = fit.widthPx.coerceIn(baseW, maxAvailW)
+            var finalSize = fit.sizePx
+            var trial = buildLayout(finalSize, finalW, tightMode = true)
+            if (trial.height > maxAvailH && finalW < maxAvailW) {
+                finalW = maxAvailW
+                trial = buildLayout(finalSize, finalW, tightMode = true)
+            }
+            while (trial.height > maxAvailH && finalSize > emergencyMinPx) {
+                finalSize = (finalSize * 0.9f).coerceAtLeast(emergencyMinPx)
+                trial = buildLayout(finalSize, finalW, tightMode = true)
+                if (finalSize <= emergencyMinPx) break
+            }
+            chosenLayout = trial
+            val neededW = max(baseW, maxLineWidth(trial) + overhangFor(finalSize) * 2f + dp(8f, dpScale))
+                .coerceAtMost(viewport.width())
+            val neededH = max(baseH, trial.height.toFloat() + dp(6f, dpScale))
+                .coerceAtMost(viewport.height())
+            chosenBox = clampRectToBounds(
+                RectF(cx - neededW / 2f, cy - neededH / 2f, cx + neededW / 2f, cy + neededH / 2f),
+                viewport,
+            )
+            fitsInsideClean = organic && fitsInContour(trial, chosenBox.centerX(), chosenBox.centerY(), contours)
+        }
+
+        val fitted = chosenLayout
+        val overhangPad = overhangFor(fitted.paint.textSize)
+        val useOrganicClean = organic && fitsInsideClean
+
+        val patch = when {
+            captionInterior != null -> RectF(captionInterior)
+            useOrganicClean -> RectF(cluster.patchRect.toRectF())
+            // If an organic bubble had to overflow in Phase 3, build the expanded patch around
+            // the text box + source cover (NOT rectangular maskFrame) so we minimize border intrusion.
+            organic -> RectF(chosenBox).apply { union(coverRect) }
+            else -> RectF(cluster.patchRect.toRectF())
+        }
+        patch.union(coverRect)
+        // For crisp caption boxes that fit inside their ruled frame, keep patch strictly
+        // inside `captionInterior` so the drawn black caption border stays 100% intact.
+        // For non-overflowing fallback bubbles, keep patch tight to `chosenBox` (no extra
+        // +5dp outward bloat that would erase thin nearby balloon outlines!).
+        if (!useOrganicClean && (captionInterior == null || phase3Overflowed)) {
+            patch.union(chosenBox)
+            if (phase3Overflowed) {
+                val padX = dp(4f, dpScale)
+                val padY = dp(3f, dpScale)
+                val textW = maxLineWidth(fitted) + overhangPad * 2f + padX * 2f
+                val textH = fitted.height.toFloat() + padY * 2f
+                val textRect = RectF(
+                    chosenBox.centerX() - textW / 2f,
+                    chosenBox.centerY() - textH / 2f,
+                    chosenBox.centerX() + textW / 2f,
+                    chosenBox.centerY() + textH / 2f,
+                )
+                patch.union(textRect)
+            }
+        }
+        clampPatchToFrame(patch, frameRect)
+
+        val actualMaxW = maxLineWidth(fitted)
+        val minOriginX = frameRect.left - (fitted.width - actualMaxW) / 2f
+        val maxOriginX = frameRect.right - (fitted.width + actualMaxW) / 2f
+        val layoutX = (chosenBox.centerX() - fitted.width / 2f)
+            .coerceIn(min(minOriginX, maxOriginX), max(minOriginX, maxOriginX))
+        val layoutY = (chosenBox.centerY() - fitted.height / 2f)
+            .coerceIn(frameRect.top, (frameRect.bottom - fitted.height).coerceAtLeast(frameRect.top))
+        val origin = PointF(layoutX, layoutY)
+
         val corner = dp(
-            if (cluster.kind == BubbleKind.CAPTION) Tuning.CAPTION_CORNER_DP else Tuning.DIALOGUE_CORNER_DP,
+            if (isCaption) Tuning.CAPTION_CORNER_DP else Tuning.DIALOGUE_CORNER_DP,
+            dpScale,
         )
+        val expandedPastOrganic = organic && !useOrganicClean
         return RenderBubble(
             id = cluster.id,
             kind = cluster.kind,
             patch = patch,
             patchCornerPx = corner,
-            fillColor = withAlpha(cluster.fillColor, Tuning.FILL_ALPHA),
-            textColor = cluster.textColor,
+            fillColor = fillColor,
+            textColor = textColor,
+            layout = fitted,
+            layoutOrigin = origin,
+            rotationDeg = 0f,
+            seamless = !isCaption,
+            outlineColor = 0,
+            sourceTextForDebug = cluster.sourceText,
+            cleanPath = if (useOrganicClean) clean else null,
+            softFeatherPx = if (expandedPastOrganic) dp(4f, dpScale) else 0f,
+            clipToClean = useOrganicClean,
+            overhangPadPx = overhangPad,
+        )
+    }
+
+    /**
+     * Computes a centered interior rectangle from the lobe of [contours] that
+     * contains [coverRect], giving oval/round/double-lobed bubbles natural
+     * dead-center lettering placement instead of hugging the old CJK column.
+     */
+    private fun computeOrganicInteriorBox(
+        contours: List<CleanContour>,
+        coverRect: RectF,
+        insetPx: Float,
+        heightFraction: Float = 0.76f,
+    ): RectF? {
+        val preferX = coverRect.centerX()
+        val preferY = coverRect.centerY()
+        // Pick the contour containing the cover center (or largest contour).
+        val target = contours.firstOrNull { it.contains(preferX, preferY) }
+            ?: contours.maxByOrNull { c ->
+                val xy = c.xy
+                var minY = Float.MAX_VALUE
+                var maxY = Float.MIN_VALUE
+                var i = 1
+                while (i < xy.size) {
+                    if (xy[i] < minY) minY = xy[i]
+                    if (xy[i] > maxY) maxY = xy[i]
+                    i += 2
+                }
+                maxY - minY
+            } ?: return null
+
+        val xy = target.xy
+        var minY = Float.MAX_VALUE
+        var maxY = Float.MIN_VALUE
+        var i = 1
+        while (i < xy.size) {
+            if (xy[i] < minY) minY = xy[i]
+            if (xy[i] > maxY) maxY = xy[i]
+            i += 2
+        }
+        val h = maxY - minY
+        if (h < 8f) return null
+
+        val trim = (1f - heightFraction) / 2f
+        val y0 = minY + h * trim
+        val y1 = maxY - h * trim
+        val midY = (y0 + y1) / 2f
+        val midSpan = target.spanAtY(midY) ?: return null
+        val centerX = (midSpan.first + midSpan.second) / 2f
+
+        // Sample spans across the body band and take the 75th-percentile width
+        // (oval middle is wide, tips taper — contour shaping handles the tips).
+        val widths = ArrayList<Float>(11)
+        for (s in 0..10) {
+            val y = y0 + (y1 - y0) * s / 10f
+            val span = target.spanAtY(y) ?: continue
+            val half = min(centerX - span.first, span.second - centerX) - insetPx
+            if (half > 4f) widths.add(half * 2f)
+        }
+        if (widths.isEmpty()) return null
+        widths.sort()
+        val bodyW = widths[(widths.size * 0.65f).toInt().coerceIn(0, widths.lastIndex)]
+        val boxTop = (y0 + insetPx).coerceAtMost(midY - 2f)
+        val boxBot = (y1 - insetPx).coerceAtLeast(midY + 2f)
+        return RectF(centerX - bodyW / 2f, boxTop, centerX + bodyW / 2f, boxBot)
+    }
+
+    /**
+     * Dedicated seamless renderer for stray/free text (`BubbleKind.FREE_TEXT`):
+     * panel margins, open/borderless bubbles, narrator side-notes, and text
+     * directly over screentone or manga artwork.
+     *
+     * Completely independent of [Settings.sfxMode]:
+     * - ALWAYS erases the source glyphs using the locally sampled background fill
+     *   (never leaving raw CJK double-vision, never stamping an ugly black box
+     *   over white art).
+     * - Uses concentric soft feathered edges so the clean patch melts naturally
+     *   into white margins, dark panels, or screentone artwork.
+     * - Adds a subtle matching-polarity contrast halo when over textured/busy art.
+     */
+    private fun freeText(
+        cluster: SpeechBubbleCluster,
+        styled: StyledText,
+        caps: Boolean,
+        settings: Settings,
+        dpScale: Float,
+        spScale: Float,
+        frameRect: RectF,
+        viewport: RectF,
+    ): RenderBubble {
+        val fillColor = withAlpha(cluster.fillColor, Tuning.FILL_ALPHA)
+        val textColor = ColorSampler.textColorFor(fillColor)
+        val texturedBg = cluster.ringStddev >= Tuning.FREE_TEXT_UNIFORM_STDDEV_MAX
+
+        val paint = letteringPaint(settings, textColor)
+        val hasBold = styled.boldRanges.isNotEmpty()
+        val charPack = isCharPackTarget(settings.targetLanguage, styled.plain)
+        val textDir = textDirectionFor(settings.targetLanguage, styled.plain)
+        val includePad = needsIncludePad(styled.plain)
+
+        val coverRect = cluster.coverRect.toRectF()
+        val area = RectF(cluster.letteringRect.toRectF())
+        area.union(coverRect)
+        val padX = dp(Tuning.TAG_PAD_HORIZONTAL_DP * 0.75f, dpScale)
+        val padY = dp(Tuning.TAG_PAD_VERTICAL_DP * 0.75f, dpScale)
+        val baseW = max(area.width(), coverRect.width()).coerceAtLeast(dp(36f, dpScale))
+        val baseH = max(area.height(), coverRect.height()).coerceAtLeast(dp(18f, dpScale))
+
+        fun buildLayout(sizePx: Float, widthPx: Float, tightMode: Boolean = false): StaticLayout {
+            paint.textSize = sizePx
+            paint.letterSpacing = if (tightMode) 0f else tracking(styled.plain, caps)
+            val measureFn: (String) -> Float = { seg -> measureSegmentExact(seg, hasBold, paint) }
+            val broken = BalloonBreak.lines(styled.plain, widthPx, measureFn, charPack)
+            val joined = if (broken.isEmpty()) styled.plain else broken.joinToString("\n")
+            val spannable = toSpannable(joined, styled.remapToBroken(joined))
+            val lead = if (tightMode) min(leading(broken.size), 0.88f) else leading(broken.size)
+            return layout(spannable, paint, widthPx, lead, textDir, includePad)
+        }
+
+        val minPrefPx = sp(settings.minFontSp, spScale)
+        val maxPrefPx = sp(settings.maxFontSp, spScale)
+        val absMinPx = sp(Tuning.ABSOLUTE_MIN_FONT_SP, spScale)
+        val emergencyMinPx = sp(Tuning.EMERGENCY_MIN_FONT_SP, spScale)
+        val maxAvailW = (viewport.width() - padX * 2f).coerceAtLeast(baseW)
+        val maxAvailH = (viewport.height() - padY * 2f).coerceAtLeast(baseH)
+
+        var fitted: StaticLayout? = TextFitSearch.searchExact(baseW, baseH, minPrefPx, maxPrefPx) { size, width ->
+            val trial = buildLayout(size, width)
+            val widthOk = maxLineWidth(trial) <= width + dp(2f, dpScale)
+            MeasuredLine(trial.height.toFloat(), (!charPack && midWordBreak(trial)) || !widthOk)
+        }?.let { buildLayout(it.sizePx, baseW) }
+
+        if (fitted == null) {
+            val fit = TextFitSearch.fit(baseW, baseH, minPrefPx, maxPrefPx, absMinPx) { size, width ->
+                val cappedW = width.coerceAtMost(maxAvailW)
+                val trial = buildLayout(size, cappedW, tightMode = true)
+                val widthOk = maxLineWidth(trial) <= cappedW + dp(2f, dpScale)
+                MeasuredLine(trial.height.toFloat(), (!charPack && midWordBreak(trial)) || !widthOk)
+            }
+            var w = fit.widthPx.coerceIn(baseW, maxAvailW)
+            var sz = fit.sizePx
+            var trial = buildLayout(sz, w, tightMode = true)
+            if (trial.height > maxAvailH && w < maxAvailW) {
+                w = maxAvailW
+                trial = buildLayout(sz, w, tightMode = true)
+            }
+            while (trial.height > maxAvailH && sz > emergencyMinPx) {
+                sz = (sz * 0.9f).coerceAtLeast(emergencyMinPx)
+                trial = buildLayout(sz, w, tightMode = true)
+                if (sz <= emergencyMinPx) break
+            }
+            fitted = trial
+        }
+
+        val overhangPad = ceil(fitted.paint.textSize * 0.12f)
+        val textW = maxLineWidth(fitted) + overhangPad * 2f
+        val textH = fitted.height.toFloat()
+
+        // Core clean box MUST cover every source glyph & furigana (zero double-vision)
+        // AND hug the translated text cleanly without swallowing unrelated art.
+        val slop = max(dp(3f, dpScale), cluster.charSizePx * 0.12f)
+        val sourceCover = RectF(coverRect).apply { inset(-slop, -slop) }
+        val textBoxW = textW + padX * 2f
+        val textBoxH = textH + padY * 2f
+        val cx = coverRect.centerX()
+        val cy = coverRect.centerY()
+        val textPlate = clampRectToBounds(
+            RectF(cx - textBoxW / 2f, cy - textBoxH / 2f, cx + textBoxW / 2f, cy + textBoxH / 2f),
+            viewport,
+        )
+        val patch = RectF(textPlate).apply { union(sourceCover) }
+        clampPatchToFrame(patch, frameRect)
+
+        val origin = PointF(
+            textPlate.centerX() - fitted.width / 2f,
+            textPlate.centerY() - fitted.height / 2f,
+        )
+
+        val haloColor = if (texturedBg) {
+            if (ColorSampler.relativeLuminance(textColor) < 0.2f) Tuning.PAPER_ARGB else Tuning.INK_ARGB
+        } else {
+            0
+        }
+        val haloWidth = if (texturedBg) dp(Tuning.FREE_TEXT_HALO_STROKE_DP, dpScale) else 0f
+
+        return RenderBubble(
+            id = cluster.id,
+            kind = cluster.kind,
+            patch = patch,
+            patchCornerPx = dp(Tuning.TAG_CORNER_DP + 6f, dpScale),
+            fillColor = fillColor,
+            textColor = textColor,
             layout = fitted,
             layoutOrigin = origin,
             rotationDeg = 0f,
             seamless = true,
             outlineColor = 0,
             sourceTextForDebug = cluster.sourceText,
-            cleanPath = if (organic) clean else null,
+            cleanPath = null,
+            textOutlineColor = haloColor,
+            textOutlineWidthPx = haloWidth,
+            softFeatherPx = dp(Tuning.FREE_TEXT_FEATHER_DP, dpScale),
+            clipToClean = false,
+            overhangPadPx = overhangPad,
         )
     }
 
     private fun sfx(
         cluster: SpeechBubbleCluster,
-        text: CharSequence,
+        styled: StyledText,
         settings: Settings,
-        frameW: Int,
-        frameH: Int,
+        dpScale: Float,
+        spScale: Float,
+        frameRect: RectF,
+        viewport: RectF,
     ): RenderBubble {
+        val isCover = settings.sfxMode == SfxMode.COVER
+        val bgLum = ColorSampler.relativeLuminance(cluster.fillColor)
+        val uniformBrightArt = bgLum > 0.80f && cluster.ringStddev < 0.08f
+
+        val fillColor: Int
+        val textColor: Int
+        val outlineColor: Int
+        if (isCover) {
+            fillColor = withAlpha(cluster.fillColor, Tuning.FILL_ALPHA)
+            textColor = ColorSampler.textColorFor(fillColor)
+            outlineColor = if (ColorSampler.relativeLuminance(textColor) < 0.2f) Tuning.PAPER_ARGB else Tuning.INK_ARGB
+        } else {
+            fillColor = 0
+            if (uniformBrightArt) {
+                textColor = Tuning.INK_ARGB
+                outlineColor = Tuning.PAPER_ARGB
+            } else {
+                textColor = Tuning.PAPER_ARGB
+                outlineColor = Tuning.INK_ARGB
+            }
+        }
+
         val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
             isSubpixelText = true
-            color = Tuning.PAPER_ARGB
+            color = textColor
             typeface = OverlayTypefaces.sfx(appContext)
         }
-        val minSp = Tuning.SFX_MIN_SP
-        val maxSp = Tuning.SFX_MAX_SP
-        val area = cluster.letteringRect.toRectF()
-        val union = cluster.unionRect.toRectF()
-        val padX = dp(Tuning.TAG_PAD_HORIZONTAL_DP)
-        val padY = dp(Tuning.TAG_PAD_VERTICAL_DP)
-        val maxW = (area.width() - padX * 2f).coerceAtLeast(1f)
-        val maxH = (area.height() - padY * 2f).coerceAtLeast(1f)
-        val floor = sp(minOf(minSp, Tuning.ABSOLUTE_MIN_FONT_SP))
-        val fit = TextFitSearch.fit(maxW, maxH, floor, sp(maxSp), floor) { size, width ->
-            paint.textSize = size
-            val trial = layout(text, paint, width)
-            MeasuredLine(trial.height.toFloat(), midWordBreak(trial))
-        }
-        paint.textSize = fit.sizePx
-        val fitted = layout(text, paint, maxW)
-        var lineMax = 0f
-        for (line in 0 until fitted.lineCount) lineMax = maxOf(lineMax, fitted.getLineWidth(line))
-        val tagW = (lineMax + padX * 2f).coerceAtMost(area.width())
-        val tagH = (fitted.height + padY * 2f).coerceAtMost(area.height())
-        val left = (union.centerX() - tagW / 2f).coerceIn(area.left, (area.right - tagW).coerceAtLeast(area.left))
-        val top = (union.centerY() - tagH / 2f).coerceIn(area.top, (area.bottom - tagH).coerceAtLeast(area.top))
-        val box = RectF(left, top, left + tagW, top + tagH)
+        val charPack = isCharPackTarget(settings.targetLanguage, styled.plain)
+        val textDir = textDirectionFor(settings.targetLanguage, styled.plain)
+        val includePad = needsIncludePad(styled.plain)
+        val spannable = toSpannable(styled.plain, styled.boldRanges)
 
-        val isCover = settings.sfxMode == SfxMode.COVER
-        val fillColor = if (isCover) {
-            val slop = maxOf(dp(4f), cluster.charSizePx * 0.35f)
-            val source = RectF(union)
-            source.inset(-slop, -slop)
+        val area = RectF(cluster.letteringRect.toRectF())
+        val cover = cluster.coverRect.toRectF()
+        val padX = dp(Tuning.TAG_PAD_HORIZONTAL_DP, dpScale)
+        val padY = dp(Tuning.TAG_PAD_VERTICAL_DP, dpScale)
+        val maxW = (area.width() - padX * 2f).coerceAtLeast(dp(24f, dpScale))
+        val maxH = (area.height() - padY * 2f).coerceAtLeast(dp(16f, dpScale))
+        val minPx = sp(Tuning.SFX_MIN_SP, spScale)
+        val maxPx = sp(Tuning.SFX_MAX_SP, spScale)
+        val floorPx = sp(minOf(Tuning.SFX_MIN_SP, Tuning.ABSOLUTE_MIN_FONT_SP), spScale)
+        val maxAvailW = (viewport.width() - padX * 2f).coerceAtLeast(maxW)
+
+        val fit = TextFitSearch.fit(maxW, maxH, minPx, maxPx, floorPx) { size, width ->
+            paint.textSize = size
+            val cappedW = width.coerceAtMost(maxAvailW)
+            val trial = layout(spannable, paint, cappedW, Tuning.LINE_SPACING_MULTIPLIER, textDir, includePad)
+            MeasuredLine(trial.height.toFloat(), !charPack && midWordBreak(trial))
+        }
+        val fittedW = fit.widthPx.coerceIn(maxW, maxAvailW)
+        paint.textSize = fit.sizePx
+        val fitted = layout(spannable, paint, fittedW, Tuning.LINE_SPACING_MULTIPLIER, textDir, includePad)
+
+        val strokeWidthPx = (fit.sizePx * Tuning.SFX_OUTLINE_FONT_RATIO)
+            .coerceIn(dp(Tuning.SFX_OUTLINE_MIN_DP, dpScale), dp(Tuning.SFX_OUTLINE_MAX_DP, dpScale))
+        val overhangPad = ceil(fit.sizePx * 0.18f + strokeWidthPx * 0.5f)
+        val lineMax = maxLineWidth(fitted)
+        val tagW = (lineMax + overhangPad * 2f + padX).coerceAtMost(viewport.width())
+        val tagH = (fitted.height + overhangPad + padY).coerceAtMost(viewport.height())
+        val rotation = cluster.angleDeg.coerceIn(-Tuning.SFX_ANGLE_CLAMP_DEG, Tuning.SFX_ANGLE_CLAMP_DEG)
+
+        val rad = Math.toRadians(abs(rotation).toDouble())
+        val rotW = (tagW * cos(rad) + tagH * sin(rad)).toFloat()
+        val rotH = (tagW * sin(rad) + tagH * cos(rad)).toFloat()
+        val safeCx = cover.centerX().coerceIn(
+            viewport.left + rotW / 2f,
+            (viewport.right - rotW / 2f).coerceAtLeast(viewport.left + rotW / 2f),
+        )
+        val safeCy = cover.centerY().coerceIn(
+            viewport.top + rotH / 2f,
+            (viewport.bottom - rotH / 2f).coerceAtLeast(viewport.top + rotH / 2f),
+        )
+        val box = RectF(safeCx - tagW / 2f, safeCy - tagH / 2f, safeCx + tagW / 2f, safeCy + tagH / 2f)
+
+        if (isCover) {
+            val slop = max(dp(4f, dpScale), cluster.charSizePx * 0.30f)
+            val source = RectF(cover).apply { inset(-slop, -slop) }
             box.union(source)
-            withAlpha(Tuning.INK_ARGB, 255)
-        } else {
-            // COMPACT: Transparent background so comic artwork underneath remains visible
-            0
+            clampPatchToFrame(box, frameRect)
         }
 
         val origin = PointF(
             box.centerX() - fitted.width / 2f,
             box.centerY() - fitted.height / 2f,
         )
-        val rotation = cluster.angleDeg.coerceIn(-Tuning.SFX_ANGLE_CLAMP_DEG, Tuning.SFX_ANGLE_CLAMP_DEG)
         return RenderBubble(
             id = cluster.id,
             kind = cluster.kind,
             patch = box,
-            patchCornerPx = dp(Tuning.TAG_CORNER_DP),
+            patchCornerPx = dp(Tuning.TAG_CORNER_DP, dpScale),
             fillColor = fillColor,
-            textColor = Tuning.PAPER_ARGB,
+            textColor = textColor,
             layout = fitted,
             layoutOrigin = origin,
             rotationDeg = rotation,
-            seamless = false,
+            seamless = isCover,
             outlineColor = 0,
             sourceTextForDebug = cluster.sourceText,
+            cleanPath = null,
+            textOutlineColor = outlineColor,
+            textOutlineWidthPx = if (isCover) strokeWidthPx * 0.65f else strokeWidthPx,
+            softFeatherPx = if (isCover) dp(4f, dpScale) else 0f,
+            clipToClean = false,
+            overhangPadPx = overhangPad,
         )
     }
 
-    private fun tag(
-        cluster: SpeechBubbleCluster,
-        text: CharSequence,
-        settings: Settings,
-        frameW: Int,
-        frameH: Int,
-        seamless: Boolean,
-    ): RenderBubble {
-        val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
-            isSubpixelText = true
-            color = Tuning.PAPER_ARGB
-            typeface = if (cluster.kind == BubbleKind.SFX) {
-                OverlayTypefaces.sfx(appContext)
-            } else {
-                OverlayTypefaces.of(appContext, settings.letteringFont)
-            }
-        }
-        val minSp = if (cluster.kind == BubbleKind.SFX) Tuning.SFX_MIN_SP else settings.minFontSp
-        val maxSp = if (cluster.kind == BubbleKind.SFX) Tuning.SFX_MAX_SP else settings.maxFontSp
-        // A tag never leaves the lettering box. It sits on the detected text, and
-        // the font shrinks until the wrapped text fits inside that box.
-        val area = cluster.letteringRect.toRectF()
-        val union = cluster.unionRect.toRectF()
-        val padX = dp(Tuning.TAG_PAD_HORIZONTAL_DP)
-        val padY = dp(Tuning.TAG_PAD_VERTICAL_DP)
-        val maxW = (area.width() - padX * 2f).coerceAtLeast(1f)
-        val maxH = (area.height() - padY * 2f).coerceAtLeast(1f)
-        val floor = sp(minOf(minSp, Tuning.ABSOLUTE_MIN_FONT_SP))
-        val fit = TextFitSearch.fit(maxW, maxH, floor, sp(maxSp), floor) { size, width ->
-            paint.textSize = size
-            val trial = layout(text, paint, width)
-            MeasuredLine(trial.height.toFloat(), midWordBreak(trial))
-        }
-        paint.textSize = fit.sizePx
-        val fitted = layout(text, paint, maxW)
-        // Hug the text: the tag is only as wide as its longest line, so it does not
-        // paint over more art than the words need.
-        var lineMax = 0f
-        for (line in 0 until fitted.lineCount) lineMax = maxOf(lineMax, fitted.getLineWidth(line))
-        val tagW = (lineMax + padX * 2f).coerceAtMost(area.width())
-        val tagH = (fitted.height + padY * 2f).coerceAtMost(area.height())
-        val left = (union.centerX() - tagW / 2f).coerceIn(area.left, (area.right - tagW).coerceAtLeast(area.left))
-        val top = (union.centerY() - tagH / 2f).coerceIn(area.top, (area.bottom - tagH).coerceAtLeast(area.top))
-        val box = RectF(left, top, left + tagW, top + tagH)
-        val isCover = settings.sfxMode == SfxMode.COVER
-        val fillColor = if (isCover) {
-            val slop = maxOf(dp(4f), cluster.charSizePx * 0.35f)
-            val source = RectF(union)
-            source.inset(-slop, -slop)
-            box.union(source)
-            withAlpha(Tuning.INK_ARGB, 255)
-        } else {
-            // COMPACT: Transparent background so comic artwork underneath remains visible
-            0
-        }
-        // The layout is maxW wide with centred lines, so centre it on the plate.
-        val origin = PointF(
-            box.centerX() - fitted.width / 2f,
-            box.centerY() - fitted.height / 2f,
-        )
-        val rotation = cluster.angleDeg.coerceIn(-Tuning.SFX_ANGLE_CLAMP_DEG, Tuning.SFX_ANGLE_CLAMP_DEG)
-        return RenderBubble(
-            id = cluster.id,
-            kind = cluster.kind,
-            patch = box,
-            patchCornerPx = dp(Tuning.TAG_CORNER_DP),
-            fillColor = fillColor,
-            textColor = Tuning.PAPER_ARGB,
-            layout = fitted,
-            layoutOrigin = origin,
-            rotationDeg = if (cluster.kind == BubbleKind.SFX) rotation else 0f,
-            seamless = seamless,
-            outlineColor = 0,
-            sourceTextForDebug = cluster.sourceText,
-        )
-    }
+    /**
+     * Multi-pass 2D overlap & collision resolver:
+     * 1. Deduplicates ONLY near-identical duplicates (>70% overlap AND equal normalized text).
+     *    Never deletes distinct bubbles by substring `contains`.
+     * 2. Iteratively separates colliding text bounding boxes along the minimum-displacement
+     *    axis while pinning `clipToClean` bubbles inside their organic `cleanPath` and clamping
+     *    to [viewport] (never under status/nav bars).
+     * 3. Cleanly re-fits shifted non-organic patches around their final text bounds (never
+     *    bloating from intermediate positions and never letting text stick out past corners)
+     *    and trims overlapping patch borders so no neighbor outline slices through text.
+     */
+    private fun resolveOverlaps(
+        bubbles: MutableList<RenderBubble>,
+        dpScale: Float,
+        frameRect: RectF,
+        viewport: RectF,
+    ) {
+        if (bubbles.size <= 1) return
 
-    private fun markOverlaps(bubbles: MutableList<RenderBubble>) {
         val toRemove = mutableSetOf<Int>()
-        for (left in bubbles.indices) {
-            for (right in left + 1 until bubbles.size) {
-                val a = bubbles[left]
-                val b = bubbles[right]
+        for (i in bubbles.indices) {
+            if (i in toRemove) continue
+            for (j in i + 1 until bubbles.size) {
+                if (j in toRemove) continue
+                val a = bubbles[i]
+                val b = bubbles[j]
                 if (a.patch.isEmpty || b.patch.isEmpty) continue
                 val overlap = overlapArea(a.patch, b.patch)
-                val smaller = minOf(a.patch.width() * a.patch.height(), b.patch.width() * b.patch.height())
-                if (smaller <= 0f || overlap <= Tuning.OVERLAP_OUTLINE_FRACTION * smaller) continue
-                a.outlineColor = outlineFor(a.fillColor)
-                b.outlineColor = outlineFor(b.fillColor)
-
-                // If two bubbles overlap heavily (> 60%), check for text collisions
-                if (overlap > 0.60f * smaller) {
-                    val textA = a.layout.text.toString().trim()
-                    val textB = b.layout.text.toString().trim()
-                    if (textA.equals(textB, ignoreCase = true) || textA.contains(textB)) {
-                        toRemove.add(right)
-                    } else if (textB.contains(textA)) {
-                        toRemove.add(left)
-                    } else {
-                        // Offset layouts vertically so characters never overlap
-                        val topA = a.layoutOrigin.y
-                        val bottomA = topA + a.layout.height
-                        val topB = b.layoutOrigin.y
-                        val bottomB = topB + b.layout.height
-                        if (topB < bottomA && bottomB > topA) {
-                            val shift = (bottomA - topB) + 4f
-                            if (topB + shift + b.layout.height <= b.patch.bottom) {
-                                b.layoutOrigin.y += shift
-                            } else if (a.layoutOrigin.y - shift >= a.patch.top) {
-                                a.layoutOrigin.y -= shift
-                            }
-                        }
+                val smaller = min(a.patch.width() * a.patch.height(), b.patch.width() * b.patch.height())
+                if (smaller <= 0f) continue
+                if (overlap > 0.70f * smaller) {
+                    val normA = normalizeForDedup(a.layout.text.toString())
+                    val normB = normalizeForDedup(b.layout.text.toString())
+                    if (normA.isNotEmpty() && normA == normB) {
+                        toRemove.add(j)
                     }
                 }
             }
@@ -331,6 +831,254 @@ class LetteringRenderer(context: Context) {
             bubbles.clear()
             bubbles.addAll(survivors)
         }
+
+        val minGap = dp(Tuning.COLLISION_MIN_GAP_DP, dpScale)
+        val shiftedFlags = BooleanArray(bubbles.size)
+        repeat(6) {
+            var movedAny = false
+            for (i in bubbles.indices) {
+                for (j in i + 1 until bubbles.size) {
+                    val a = bubbles[i]
+                    val b = bubbles[j]
+                    // Never shift organic clipToClean bubbles outside their cleanPath.
+                    if (a.clipToClean && b.clipToClean) continue
+                    val boxA = textBounds(a)
+                    val boxB = textBounds(b)
+                    val overlapX = min(boxA.right, boxB.right) - max(boxA.left, boxB.left) + minGap
+                    val overlapY = min(boxA.bottom, boxB.bottom) - max(boxA.top, boxB.top) + minGap
+                    if (overlapX <= 0f || overlapY <= 0f) continue
+
+                    movedAny = true
+                    if (overlapY <= overlapX) {
+                        val aAbove = boxA.centerY() <= boxB.centerY()
+                        when {
+                            a.clipToClean -> {
+                                if (shiftBubbleText(b, 0f, if (aAbove) overlapY else -overlapY, viewport)) shiftedFlags[j] = true
+                            }
+                            b.clipToClean -> {
+                                if (shiftBubbleText(a, 0f, if (aAbove) -overlapY else overlapY, viewport)) shiftedFlags[i] = true
+                            }
+                            else -> {
+                                val half = overlapY / 2f
+                                if (shiftBubbleText(a, 0f, if (aAbove) -half else half, viewport)) shiftedFlags[i] = true
+                                if (shiftBubbleText(b, 0f, if (aAbove) half else -half, viewport)) shiftedFlags[j] = true
+                            }
+                        }
+                    } else {
+                        val aLeft = boxA.centerX() <= boxB.centerX()
+                        when {
+                            a.clipToClean -> {
+                                if (shiftBubbleText(b, if (aLeft) overlapX else -overlapX, 0f, viewport)) shiftedFlags[j] = true
+                            }
+                            b.clipToClean -> {
+                                if (shiftBubbleText(a, if (aLeft) -overlapX else overlapX, 0f, viewport)) shiftedFlags[i] = true
+                            }
+                            else -> {
+                                val half = overlapX / 2f
+                                if (shiftBubbleText(a, if (aLeft) -half else half, 0f, viewport)) shiftedFlags[i] = true
+                                if (shiftBubbleText(b, if (aLeft) half else -half, 0f, viewport)) shiftedFlags[j] = true
+                            }
+                        }
+                    }
+                }
+            }
+            if (!movedAny) return@repeat
+        }
+
+        // Re-fit patches of shifted non-organic bubbles cleanly around their final text bounds
+        // (no bloated intermediate union, generous padding so text never crosses rounded corners).
+        val padX = dp(7f, dpScale)
+        val padY = dp(4f, dpScale)
+        for (i in bubbles.indices) {
+            val b = bubbles[i]
+            if (!shiftedFlags[i] || b.clipToClean || b.fillColor == 0) continue
+            val tb = textBounds(b)
+            b.patch.set(tb.left - padX, tb.top - padY, tb.right + padX, tb.bottom + padY)
+            clampPatchToFrame(b.patch, frameRect)
+        }
+
+        // Trim overlapping non-organic patches along the midpoint between separated text boxes
+        // so a neighbor's border line NEVER slices through another bubble's glyphs.
+        val borderGap = dp(1f, dpScale)
+        for (i in bubbles.indices) {
+            for (j in i + 1 until bubbles.size) {
+                val a = bubbles[i]
+                val b = bubbles[j]
+                if (a.clipToClean || b.clipToClean) continue
+                if (a.fillColor == 0 || b.fillColor == 0) continue
+                if (overlapArea(a.patch, b.patch) <= 0f) continue
+                val tbA = textBounds(a)
+                val tbB = textBounds(b)
+                val dx = abs(tbA.centerX() - tbB.centerX())
+                val dy = abs(tbA.centerY() - tbB.centerY())
+                if (dy >= dx) {
+                    val topB = if (tbA.centerY() <= tbB.centerY()) a else b
+                    val botB = if (tbA.centerY() <= tbB.centerY()) b else a
+                    val tbTop = textBounds(topB)
+                    val tbBot = textBounds(botB)
+                    if (tbTop.bottom <= tbBot.top) {
+                        val splitY = (tbTop.bottom + tbBot.top) / 2f
+                        topB.patch.bottom = min(topB.patch.bottom, (splitY - borderGap).coerceAtLeast(tbTop.bottom + 1f))
+                        botB.patch.top = max(botB.patch.top, (splitY + borderGap).coerceAtMost(tbBot.top - 1f))
+                    }
+                } else {
+                    val leftB = if (tbA.centerX() <= tbB.centerX()) a else b
+                    val rightB = if (tbA.centerX() <= tbB.centerX()) b else a
+                    val tbLeft = textBounds(leftB)
+                    val tbRight = textBounds(rightB)
+                    if (tbLeft.right <= tbRight.left) {
+                        val splitX = (tbLeft.right + tbRight.left) / 2f
+                        leftB.patch.right = min(leftB.patch.right, (splitX - borderGap).coerceAtLeast(tbLeft.right + 1f))
+                        rightB.patch.left = max(rightB.patch.left, (splitX + borderGap).coerceAtMost(tbRight.left - 1f))
+                    }
+                }
+            }
+        }
+
+        // Only draw seam outlines on overlapping opaque patches when neither patch's border
+        // crosses the other bubble's text bounding box.
+        for (i in bubbles.indices) {
+            for (j in i + 1 until bubbles.size) {
+                val a = bubbles[i]
+                val b = bubbles[j]
+                if (a.fillColor == 0 || b.fillColor == 0) continue
+                if (a.patch.isEmpty || b.patch.isEmpty) continue
+                val overlap = overlapArea(a.patch, b.patch)
+                val smaller = min(a.patch.width() * a.patch.height(), b.patch.width() * b.patch.height())
+                if (smaller <= 0f || overlap <= Tuning.OVERLAP_OUTLINE_FRACTION * smaller) continue
+                val tbA = textBounds(a)
+                val tbB = textBounds(b)
+                if (overlapArea(a.patch, tbB) <= 0f && overlapArea(b.patch, tbA) <= 0f) {
+                    a.outlineColor = outlineFor(a.fillColor)
+                    b.outlineColor = outlineFor(b.fillColor)
+                }
+            }
+        }
+    }
+
+    private fun shiftBubbleText(bubble: RenderBubble, dx: Float, dy: Float, bounds: RectF): Boolean {
+        if (bubble.clipToClean) return false
+        val current = textBounds(bubble)
+        var clampedDx = dx
+        var clampedDy = dy
+        if (current.left + clampedDx < bounds.left) clampedDx = bounds.left - current.left
+        if (current.right + clampedDx > bounds.right) clampedDx = bounds.right - current.right
+        if (current.top + clampedDy < bounds.top) clampedDy = bounds.top - current.top
+        if (current.bottom + clampedDy > bounds.bottom) clampedDy = bounds.bottom - current.bottom
+        if (abs(clampedDx) < 0.1f && abs(clampedDy) < 0.1f) return false
+
+        bubble.layoutOrigin.offset(clampedDx, clampedDy)
+        return true
+    }
+
+    private fun textBounds(bubble: RenderBubble): RectF {
+        val layout = bubble.layout
+        var minL = Float.MAX_VALUE
+        var maxR = Float.MIN_VALUE
+        for (i in 0 until layout.lineCount) {
+            val l = layout.getLineLeft(i)
+            val r = layout.getLineRight(i)
+            if (l < minL) minL = l
+            if (r > maxR) maxR = r
+        }
+        if (minL >= maxR) {
+            minL = 0f
+            maxR = layout.width.toFloat()
+        }
+        val pad = bubble.overhangPadPx
+        val rect = RectF(
+            bubble.layoutOrigin.x + minL - pad,
+            bubble.layoutOrigin.y - pad * 0.25f,
+            bubble.layoutOrigin.x + maxR + pad,
+            bubble.layoutOrigin.y + layout.height + pad * 0.25f,
+        )
+        if (bubble.rotationDeg != 0f) {
+            val rad = Math.toRadians(abs(bubble.rotationDeg).toDouble())
+            val w = rect.width()
+            val h = rect.height()
+            val rw = (w * cos(rad) + h * sin(rad)).toFloat()
+            val rh = (w * sin(rad) + h * cos(rad)).toFloat()
+            val cx = rect.centerX()
+            val cy = rect.centerY()
+            return RectF(cx - rw / 2f, cy - rh / 2f, cx + rw / 2f, cy + rh / 2f)
+        }
+        return rect
+    }
+
+    /**
+     * Shapes text lines to follow the actual horizontal widths of an organic
+     * speech balloon contour (narrower top/bottom lines inside ovals & diamonds).
+     */
+    private fun shapeLinesForContour(
+        styled: StyledText,
+        fallbackWidth: Float,
+        sizePx: Float,
+        centerX: Float,
+        centerY: Float,
+        contours: List<CleanContour>,
+        wallPadPx: Float,
+        measure: (String) -> Float,
+        charPack: Boolean,
+    ): List<String> {
+        val initial = BalloonBreak.lines(styled.plain, fallbackWidth, measure, charPack)
+        if (initial.size <= 1) return initial
+        val estLineH = sizePx * leading(initial.size) * 1.15f
+        val totalH = estLineH * initial.size
+        val startY = centerY - totalH / 2f
+        val widths = FloatArray(initial.size) { lineIdx ->
+            val yTop = startY + lineIdx * estLineH + 1f
+            val yMid = startY + (lineIdx + 0.5f) * estLineH
+            val yBot = startY + (lineIdx + 1f) * estLineH - 1f
+            var allowed = fallbackWidth
+            for (y in floatArrayOf(yTop, yMid, yBot)) {
+                val span = BubbleClean.safeSpanAtY(contours, y, preferCenterX = centerX, insetPx = wallPadPx)
+                if (span != null) {
+                    val half = min(centerX - span.first, span.second - centerX)
+                    if (half > 0f) {
+                        allowed = min(allowed, half * 2f)
+                    }
+                }
+            }
+            allowed.coerceAtLeast(sizePx)
+        }
+        val needsShaping = widths.any { it < fallbackWidth * 0.94f }
+        if (!needsShaping) return initial
+        return BalloonBreak.linesForWidths(
+            styled.plain,
+            { idx -> widths[idx.coerceIn(0, widths.lastIndex)] },
+            measure,
+            charPack,
+        )
+    }
+
+    /**
+     * Exact width measurement using Android's [Layout.getDesiredWidth] so
+     * [BalloonBreak] agrees with [StaticLayout] on kerning, letter-spacing,
+     * and bold span / fake-bold synthesis.
+     */
+    private fun measureSegmentExact(
+        segment: String,
+        hasBold: Boolean,
+        paint: TextPaint,
+    ): Float {
+        if (segment.isEmpty()) return 0f
+        if (!hasBold) return Layout.getDesiredWidth(segment, paint)
+        val sb = SpannableStringBuilder(segment)
+        sb.setSpan(StyleSpan(Typeface.BOLD), 0, segment.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return max(Layout.getDesiredWidth(segment, paint), Layout.getDesiredWidth(sb, paint))
+    }
+
+    private fun toSpannable(text: String, boldRanges: List<IntRange>): CharSequence {
+        if (boldRanges.isEmpty()) return text
+        val builder = SpannableStringBuilder(text)
+        for (range in boldRanges) {
+            val start = range.first.coerceIn(0, text.length)
+            val end = (range.last + 1).coerceIn(start, text.length)
+            if (end > start) {
+                builder.setSpan(StyleSpan(Typeface.BOLD), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return builder
     }
 
     private fun letteringPaint(settings: Settings, color: Int): TextPaint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
@@ -344,48 +1092,49 @@ class LetteringRenderer(context: Context) {
         }
     }
 
-    private fun style(raw: String, classicCaps: Boolean): CharSequence {
-        val text = if (classicCaps) raw.uppercase(Locale.ENGLISH) else raw
-        if (!text.contains('*')) return text
-        val builder = SpannableStringBuilder()
-        var index = 0
-        while (index < text.length) {
-            val open = text.indexOf('*', index)
-            if (open < 0) {
-                builder.append(text.substring(index))
-                break
-            }
-            val close = text.indexOf('*', open + 1)
-            if (close < 0) {
-                builder.append(text.substring(index))
-                break
-            }
-            builder.append(text.substring(index, open))
-            val start = builder.length
-            builder.append(text.substring(open + 1, close))
-            builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-            index = close + 1
-        }
-        return builder
-    }
-
     private fun layout(
         text: CharSequence,
         paint: TextPaint,
         widthPx: Float,
         spacing: Float = Tuning.LINE_SPACING_MULTIPLIER,
+        textDir: TextDirectionHeuristic = TextDirectionHeuristics.FIRSTSTRONG_LTR,
+        includePad: Boolean = false,
     ): StaticLayout {
-        val width = widthPx.roundToInt().coerceAtLeast(1)
+        val width = ceil(widthPx).toInt().coerceAtLeast(1)
         return StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setIncludePad(false)
+            .setTextDirection(textDir)
+            .setIncludePad(includePad)
             .setLineSpacing(0f, spacing)
             .setBreakStrategy(LineBreaker.BREAK_STRATEGY_SIMPLE)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
             .build()
     }
 
-    private fun pathOf(contours: List<app.serifu.core.layout.CleanContour>): Path {
+    private fun maxLineWidth(layout: StaticLayout): Float {
+        var maxW = 0f
+        for (i in 0 until layout.lineCount) {
+            maxW = max(maxW, layout.getLineWidth(i))
+        }
+        return maxW
+    }
+
+    private fun clampRectToBounds(rect: RectF, bounds: RectF): RectF {
+        val w = rect.width().coerceAtMost(bounds.width())
+        val h = rect.height().coerceAtMost(bounds.height())
+        val left = rect.left.coerceIn(bounds.left, (bounds.right - w).coerceAtLeast(bounds.left))
+        val top = rect.top.coerceIn(bounds.top, (bounds.bottom - h).coerceAtLeast(bounds.top))
+        return RectF(left, top, left + w, top + h)
+    }
+
+    private fun clampPatchToFrame(patch: RectF, frame: RectF) {
+        patch.left = patch.left.coerceIn(frame.left, frame.right)
+        patch.top = patch.top.coerceIn(frame.top, frame.bottom)
+        patch.right = patch.right.coerceIn(patch.left, frame.right)
+        patch.bottom = patch.bottom.coerceIn(patch.top, frame.bottom)
+    }
+
+    private fun pathOf(contours: List<CleanContour>): Path {
         val path = Path()
         for (contour in contours) {
             val xy = contour.xy
@@ -404,8 +1153,9 @@ class LetteringRenderer(context: Context) {
     /** Open tracking on a short shout, a little air on caps, almost none on a paragraph. */
     private fun tracking(text: String, caps: Boolean): Float {
         val letters = text.count { !it.isWhitespace() }
+        val shouty = text.any { it == '!' || it == '?' } || caps
         return when {
-            letters in 1..10 -> Tuning.LETTER_SPACING_SHOUT
+            letters in 1..10 && shouty -> Tuning.LETTER_SPACING_SHOUT
             caps -> Tuning.LETTER_SPACING_CAPS
             else -> Tuning.LETTER_SPACING_DIALOGUE
         }
@@ -425,26 +1175,69 @@ class LetteringRenderer(context: Context) {
             if (end <= 0 || end >= text.length) continue
             val before = text[end - 1]
             val after = text[end]
-            if (before == '-' || before == '\n') continue
-            if (before.isLetter() && after.isLetter()) return true
+            if (before == '-' || before == '—' || before == '–' || before == '/' || before == '\n') continue
+            // Reject BOTH mid-word letter/digit splits AND orphaned trailing punctuation
+            // (e.g. "IMPOSSIBLE\n!" or "COMING\n!").
+            if (before.isLetterOrDigit() && (after.isLetterOrDigit() || after in TRAILING_PUNCT)) return true
+            if (before in OPENING_PUNCT && after.isLetterOrDigit()) return true
         }
         return false
     }
 
-    private fun isCjkTarget(tag: String): Boolean {
+    private fun isCharPackTarget(tag: String, text: String): Boolean {
         val base = tag.substringBefore('-').lowercase(Locale.ENGLISH)
-        return base == "ja" || base == "zh"
+        return base in CHAR_PACK_LANGS || BalloonBreak.isSpacelessScript(text)
     }
 
+    private fun textDirectionFor(tag: String, text: String): TextDirectionHeuristic {
+        val base = tag.substringBefore('-').lowercase(Locale.ENGLISH)
+        if (base in RTL_LANGS) return TextDirectionHeuristics.RTL
+        for (c in text) {
+            val dir = Character.getDirectionality(c)
+            if (dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT ||
+                dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
+            ) {
+                return TextDirectionHeuristics.FIRSTSTRONG_RTL
+            }
+            if (dir == Character.DIRECTIONALITY_LEFT_TO_RIGHT) {
+                return TextDirectionHeuristics.FIRSTSTRONG_LTR
+            }
+        }
+        return TextDirectionHeuristics.FIRSTSTRONG_LTR
+    }
+
+    /** True when text contains combining marks, tall diacritics, or complex scripts needing font pad. */
+    private fun needsIncludePad(text: String): Boolean {
+        for (c in text) {
+            val code = c.code
+            if (code >= 0x00C0) {
+                val type = Character.getType(c)
+                if (type == Character.NON_SPACING_MARK.toInt() ||
+                    type == Character.COMBINING_SPACING_MARK.toInt() ||
+                    code in 0x00C0..0x024F ||
+                    code in 0x0590..0x06FF ||
+                    code in 0x0900..0x0E7F ||
+                    code in 0x1E00..0x1EFF
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun normalizeForDedup(text: String): String =
+        text.lowercase(Locale.ROOT).replace(DEDUP_STRIP_REGEX, "").trim()
+
     private fun overlapArea(a: RectF, b: RectF): Float {
-        val width = minOf(a.right, b.right) - maxOf(a.left, b.left)
-        val height = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+        val width = min(a.right, b.right) - max(a.left, b.left)
+        val height = min(a.bottom, b.bottom) - max(a.top, b.top)
         if (width <= 0f || height <= 0f) return 0f
         return width * height
     }
 
     private fun outlineFor(fill: Int): Int {
-        val toward = if (Color.luminance(fill) > Tuning.TEXT_LUMINANCE_SPLIT) Color.BLACK else Color.WHITE
+        val toward = if (ColorSampler.relativeLuminance(fill) > 0.18f) Color.BLACK else Color.WHITE
         return blend(fill, toward, Tuning.OVERLAP_OUTLINE_CONTRAST)
     }
 
@@ -460,11 +1253,26 @@ class LetteringRenderer(context: Context) {
     private fun withAlpha(color: Int, alpha: Int): Int =
         (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
 
-    private fun dp(value: Float): Float =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, appContext.resources.displayMetrics)
+    private fun dp(value: Float, dpScale: Float): Float = value * dpScale
 
-    private fun sp(value: Int): Float =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value.toFloat(), appContext.resources.displayMetrics)
+    private fun sp(value: Int, spScale: Float): Float = value.toFloat() * spScale
 
     private fun IntRect.toRectF(): RectF = RectF(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+
+    companion object {
+        private val CHAR_PACK_LANGS = setOf("ja", "zh", "th", "lo", "km", "my")
+        private val RTL_LANGS = setOf("ar", "he", "iw", "fa", "ur")
+        private val DEDUP_STRIP_REGEX = Regex("[\\s\\p{P}]+")
+        private val TRAILING_PUNCT = setOf('!', '?', '.', ',', ':', ';', '\'', '"', '”', '’', ')', ']', '…')
+        private val OPENING_PUNCT = setOf('(', '[', '"', '“', '‘', '¡', '¿')
+
+        /**
+         * Resolution-independent density for off-screen book baking so a manga
+         * page produces identical typography regardless of which phone baked it.
+         */
+        fun bookDensity(frameW: Int, frameH: Int): Float {
+            val shortSide = min(frameW, frameH).coerceAtLeast(1).toFloat()
+            return (shortSide / Tuning.BOOK_REFERENCE_SHORT_DP).coerceIn(1.25f, 4.5f)
+        }
+    }
 }
