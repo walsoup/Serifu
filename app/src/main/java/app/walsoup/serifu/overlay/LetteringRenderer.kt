@@ -1,6 +1,7 @@
 package app.walsoup.serifu.overlay
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PointF
@@ -27,6 +28,7 @@ import app.serifu.core.layout.TextFitSearch
 import app.serifu.core.model.BubbleKind
 import app.serifu.core.model.LetteringFont
 import app.serifu.core.model.SfxMode
+import app.serifu.core.vision.BackgroundPatch
 import app.serifu.core.vision.ColorSampler
 import app.serifu.core.vision.OcrLine
 import app.serifu.core.vision.SpeechBubbleCluster
@@ -554,9 +556,13 @@ class LetteringRenderer(context: Context) {
         frameRect: RectF,
         viewport: RectF,
     ): RenderBubble {
-        val fillColor = withAlpha(cluster.fillColor, Tuning.FILL_ALPHA)
+        val bgPatch = cluster.backgroundPatch
+        val fillColor = withAlpha(bgPatch?.centerColor ?: cluster.fillColor, Tuning.FILL_ALPHA)
         val textColor = ColorSampler.textColorFor(fillColor)
-        val texturedBg = cluster.ringStddev >= Tuning.FREE_TEXT_UNIFORM_STDDEV_MAX
+        val centerLum = ColorSampler.relativeLuminance(fillColor)
+        val texturedBg = cluster.ringStddev >= Tuning.FREE_TEXT_UNIFORM_STDDEV_MAX ||
+            (bgPatch != null && bgPatch.isGradient) ||
+            centerLum in 0.08f..0.90f
 
         val paint = letteringPaint(settings, textColor)
         val hasBold = styled.boldRanges.isNotEmpty()
@@ -569,8 +575,18 @@ class LetteringRenderer(context: Context) {
         area.union(coverRect)
         val padX = dp(Tuning.TAG_PAD_HORIZONTAL_DP * 0.75f, dpScale)
         val padY = dp(Tuning.TAG_PAD_VERTICAL_DP * 0.75f, dpScale)
-        val baseW = max(area.width(), coverRect.width()).coerceAtLeast(dp(36f, dpScale))
-        val baseH = max(area.height(), coverRect.height()).coerceAtLeast(dp(18f, dpScale))
+        // Give tall narrow vertical borderless narrations (like CJK columns over screentone)
+        // a comfortable, balanced horizontal reading width so adjacent narrations render at
+        // consistent readable sizes instead of crushing the narrower column.
+        val rawW = max(area.width(), coverRect.width())
+        val rawH = max(area.height(), coverRect.height())
+        val naturalW = if (rawH > rawW * 1.8f && bgPatch != null) {
+            max(rawW, min(rawH * 0.42f, viewport.width() * 0.22f))
+        } else {
+            rawW
+        }
+        val baseW = naturalW.coerceAtLeast(dp(36f, dpScale)).coerceAtMost((viewport.width() - padX * 2f).coerceAtLeast(1f))
+        val baseH = rawH.coerceAtLeast(dp(18f, dpScale))
 
         fun buildLayout(sizePx: Float, widthPx: Float, tightMode: Boolean = false): StaticLayout {
             paint.textSize = sizePx
@@ -580,7 +596,16 @@ class LetteringRenderer(context: Context) {
             val joined = if (broken.isEmpty()) styled.plain else broken.joinToString("\n")
             val spannable = toSpannable(joined, styled.remapToBroken(joined))
             val lead = if (tightMode) min(leading(broken.size), 0.88f) else leading(broken.size)
-            return layout(spannable, paint, widthPx, lead, textDir, includePad)
+            var maxBrokenW = widthPx
+            if (broken.isNotEmpty()) {
+                for (line in broken) {
+                    val wLine = measureFn(line)
+                    if (wLine > maxBrokenW && wLine <= widthPx + dp(2f, dpScale)) {
+                        maxBrokenW = wLine
+                    }
+                }
+            }
+            return layout(spannable, paint, maxBrokenW, lead, textDir, includePad)
         }
 
         val minPrefPx = sp(settings.minFontSp, spScale)
@@ -590,14 +615,27 @@ class LetteringRenderer(context: Context) {
         val maxAvailW = (viewport.width() - padX * 2f).coerceAtLeast(baseW)
         val maxAvailH = (viewport.height() - padY * 2f).coerceAtLeast(baseH)
 
-        var fitted: StaticLayout? = TextFitSearch.searchExact(baseW, baseH, minPrefPx, maxPrefPx) { size, width ->
+        // For tall borderless narrations, cap height to a clean vertical proportion so
+        // short phrases don't balloon to giant 22sp headlines while long phrases stay balanced.
+        val fitH = if (rawH > rawW * 1.8f && bgPatch != null) {
+            min(baseH, baseW * 1.15f).coerceAtLeast(dp(48f, dpScale))
+        } else {
+            baseH
+        }
+        val effectiveMaxPx = if (bgPatch != null && rawH > rawW * 1.8f) {
+            min(maxPrefPx, sp(15, spScale).coerceAtLeast(minPrefPx))
+        } else {
+            maxPrefPx
+        }
+
+        var fitted: StaticLayout? = TextFitSearch.searchExact(baseW, fitH, minPrefPx, effectiveMaxPx) { size, width ->
             val trial = buildLayout(size, width)
             val widthOk = maxLineWidth(trial) <= width + dp(2f, dpScale)
             MeasuredLine(trial.height.toFloat(), (!charPack && midWordBreak(trial)) || !widthOk)
         }?.let { buildLayout(it.sizePx, baseW) }
 
         if (fitted == null) {
-            val fit = TextFitSearch.fit(baseW, baseH, minPrefPx, maxPrefPx, absMinPx) { size, width ->
+            val fit = TextFitSearch.fit(baseW, baseH, minPrefPx, effectiveMaxPx, absMinPx) { size, width ->
                 val cappedW = width.coerceAtMost(maxAvailW)
                 val trial = buildLayout(size, cappedW, tightMode = true)
                 val widthOk = maxLineWidth(trial) <= cappedW + dp(2f, dpScale)
@@ -622,20 +660,34 @@ class LetteringRenderer(context: Context) {
         val textW = maxLineWidth(fitted) + overhangPad * 2f
         val textH = fitted.height.toFloat()
 
-        // Core clean box MUST cover every source glyph & furigana (zero double-vision)
-        // AND hug the translated text cleanly without swallowing unrelated art.
-        val slop = max(dp(3f, dpScale), cluster.charSizePx * 0.12f)
-        val sourceCover = RectF(coverRect).apply { inset(-slop, -slop) }
-        val textBoxW = textW + padX * 2f
-        val textBoxH = textH + padY * 2f
         val cx = coverRect.centerX()
         val cy = coverRect.centerY()
+        val textBoxW = textW + padX * 2f
+        val textBoxH = textH + padY * 2f
         val textPlate = clampRectToBounds(
             RectF(cx - textBoxW / 2f, cy - textBoxH / 2f, cx + textBoxW / 2f, cy + textBoxH / 2f),
             viewport,
         )
-        val patch = RectF(textPlate).apply { union(sourceCover) }
-        clampPatchToFrame(patch, frameRect)
+
+        val featherPx = dp(Tuning.FREE_TEXT_FEATHER_DP, dpScale)
+        val bgBitmap: Bitmap?
+        val patch: RectF
+        val clipToPatch: Boolean
+        if (bgPatch != null) {
+            // Paint ONLY the tight 2D harmonic-inpainted region around the source glyphs + halo
+            // so untouched gradient/screentone artwork outside the Japanese column stays 100% intact.
+            patch = RectF(bgPatch.sourceRect.toRectF())
+            clampPatchToFrame(patch, frameRect)
+            bgBitmap = buildFeatheredBackgroundBitmap(bgPatch, frameRect, featherPx = max(dp(4.5f, dpScale), 8f))
+            clipToPatch = false
+        } else {
+            val slop = max(dp(3f, dpScale), cluster.charSizePx * 0.12f)
+            val sourceCover = RectF(coverRect).apply { inset(-slop, -slop) }
+            patch = RectF(textPlate).apply { union(sourceCover) }
+            clampPatchToFrame(patch, frameRect)
+            bgBitmap = null
+            clipToPatch = true
+        }
 
         val origin = PointF(
             textPlate.centerX() - fitted.width / 2f,
@@ -647,7 +699,11 @@ class LetteringRenderer(context: Context) {
         } else {
             0
         }
-        val haloWidth = if (texturedBg) dp(Tuning.FREE_TEXT_HALO_STROKE_DP, dpScale) else 0f
+        val haloWidth = if (texturedBg) {
+            dp(if (bgBitmap != null) 2.6f else Tuning.FREE_TEXT_HALO_STROKE_DP, dpScale)
+        } else {
+            0f
+        }
 
         return RenderBubble(
             id = cluster.id,
@@ -665,10 +721,88 @@ class LetteringRenderer(context: Context) {
             cleanPath = null,
             textOutlineColor = haloColor,
             textOutlineWidthPx = haloWidth,
-            softFeatherPx = dp(Tuning.FREE_TEXT_FEATHER_DP, dpScale),
+            softFeatherPx = if (bgBitmap != null) featherPx else featherPx,
             clipToClean = false,
             overhangPadPx = overhangPad,
+            backgroundBitmap = bgBitmap,
+            clipToPatch = clipToPatch,
         )
+    }
+
+    /**
+     * Converts a compact 2D harmonic [BackgroundPatch] into a pre-feathered ARGB_8888
+     * [Bitmap] whose interior is 100% opaque (zero ghost glyphs) and whose outer
+     * [featherPx] rim smoothly dissolves into the surrounding gradient or screentone
+     * via cubic smoothstep alpha.
+     */
+    private fun buildFeatheredBackgroundBitmap(
+        bgPatch: BackgroundPatch,
+        frameRect: RectF,
+        featherPx: Float,
+    ): Bitmap {
+        val sr = bgPatch.sourceRect
+        val srcW = sr.width.coerceAtLeast(1)
+        val srcH = sr.height.coerceAtLeast(1)
+        val bw = srcW.coerceIn(bgPatch.width, 96)
+        val bh = srcH.coerceIn(bgPatch.height, 192)
+        val out = IntArray(bw * bh)
+
+        val gw = bgPatch.width
+        val gh = bgPatch.height
+        val gp = bgPatch.pixels
+
+        // Don't feather away edges that sit directly on the image frame boundary.
+        val featherL = if (sr.left <= frameRect.left + 1f) 0f else min(featherPx, srcW * 0.22f)
+        val featherR = if (sr.right >= frameRect.right - 1f) 0f else min(featherPx, srcW * 0.22f)
+        val featherT = if (sr.top <= frameRect.top + 1f) 0f else min(featherPx, srcH * 0.22f)
+        val featherB = if (sr.bottom >= frameRect.bottom - 1f) 0f else min(featherPx, srcH * 0.22f)
+
+        fun smoothstep(t: Float): Float {
+            val c = t.coerceIn(0f, 1f)
+            return c * c * (3f - 2f * c)
+        }
+
+        for (y in 0 until bh) {
+            val fy = (y + 0.5f) * srcH / bh
+            val aT = if (featherT > 0.5f) smoothstep(fy / featherT) else 1f
+            val aB = if (featherB > 0.5f) smoothstep((srcH - fy) / featherB) else 1f
+            val aY = min(aT, aB)
+
+            val gyF = (y + 0.5f) * (gh - 1) / bh
+            val gy0 = gyF.toInt().coerceIn(0, gh - 1)
+            val gy1 = (gy0 + 1).coerceAtMost(gh - 1)
+            val wy = gyF - gy0
+
+            val rowOff = y * bw
+            for (x in 0 until bw) {
+                val fx = (x + 0.5f) * srcW / bw
+                val aL = if (featherL > 0.5f) smoothstep(fx / featherL) else 1f
+                val aR = if (featherR > 0.5f) smoothstep((srcW - fx) / featherR) else 1f
+                val alpha = (min(aY, min(aL, aR)) * 255f).roundToInt().coerceIn(0, 255)
+
+                val gxF = (x + 0.5f) * (gw - 1) / bw
+                val gx0 = gxF.toInt().coerceIn(0, gw - 1)
+                val gx1 = (gx0 + 1).coerceAtMost(gw - 1)
+                val wx = gxF - gx0
+
+                val c00 = gp[gy0 * gw + gx0]
+                val c10 = gp[gy0 * gw + gx1]
+                val c01 = gp[gy1 * gw + gx0]
+                val c11 = gp[gy1 * gw + gx1]
+
+                val r = bilerp((c00 shr 16) and 0xFF, (c10 shr 16) and 0xFF, (c01 shr 16) and 0xFF, (c11 shr 16) and 0xFF, wx, wy)
+                val g = bilerp((c00 shr 8) and 0xFF, (c10 shr 8) and 0xFF, (c01 shr 8) and 0xFF, (c11 shr 8) and 0xFF, wx, wy)
+                val b = bilerp(c00 and 0xFF, c10 and 0xFF, c01 and 0xFF, c11 and 0xFF, wx, wy)
+                out[rowOff + x] = (alpha shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Bitmap.createBitmap(out, bw, bh, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun bilerp(c00: Int, c10: Int, c01: Int, c11: Int, wx: Float, wy: Float): Int {
+        val top = c00 + (c10 - c00) * wx
+        val bot = c01 + (c11 - c01) * wx
+        return (top + (bot - top) * wy).roundToInt().coerceIn(0, 255)
     }
 
     private fun sfx(
@@ -891,7 +1025,7 @@ class LetteringRenderer(context: Context) {
         val padY = dp(4f, dpScale)
         for (i in bubbles.indices) {
             val b = bubbles[i]
-            if (!shiftedFlags[i] || b.clipToClean || b.fillColor == 0) continue
+            if (!shiftedFlags[i] || b.clipToClean || b.backgroundBitmap != null || b.fillColor == 0) continue
             val tb = textBounds(b)
             b.patch.set(tb.left - padX, tb.top - padY, tb.right + padX, tb.bottom + padY)
             clampPatchToFrame(b.patch, frameRect)
@@ -904,7 +1038,7 @@ class LetteringRenderer(context: Context) {
             for (j in i + 1 until bubbles.size) {
                 val a = bubbles[i]
                 val b = bubbles[j]
-                if (a.clipToClean || b.clipToClean) continue
+                if (a.clipToClean || b.clipToClean || a.backgroundBitmap != null || b.backgroundBitmap != null) continue
                 if (a.fillColor == 0 || b.fillColor == 0) continue
                 if (overlapArea(a.patch, b.patch) <= 0f) continue
                 val tbA = textBounds(a)
@@ -942,6 +1076,7 @@ class LetteringRenderer(context: Context) {
                 val a = bubbles[i]
                 val b = bubbles[j]
                 if (a.fillColor == 0 || b.fillColor == 0) continue
+                if (a.backgroundBitmap != null || b.backgroundBitmap != null) continue
                 if (a.patch.isEmpty || b.patch.isEmpty) continue
                 val overlap = overlapArea(a.patch, b.patch)
                 val smaller = min(a.patch.width() * a.patch.height(), b.patch.width() * b.patch.height())

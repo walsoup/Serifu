@@ -291,4 +291,30 @@ class VisionEdgeCasesTest {
             "expected open-paper horizontal expansion, got ${region.letteringRect.width}",
         )
     }
+
+    @Test
+    fun backgroundInpainterReconstructsVerticalGradientWithoutCrossingPanelBorder() {
+        val w = 240
+        val h = 300
+        // Outer white margin on x < 30, crisp black panel border at x = 30..32,
+        // and a smooth vertical gray gradient inside the panel (y=0: 235 -> y=299: 115).
+        val rgb = object : RgbSampler {
+            override val width = w
+            override val height = h
+            override fun argb(x: Int, y: Int): Int {
+                if (x < 30) return 0xFFFFFFFF.toInt()
+                if (x in 30..32) return 0xFF101010.toInt()
+                val v = (235 - (y * 120 / h)).coerceIn(0, 255)
+                return (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            }
+        }
+        val cover = IntRect(40, 40, 100, 240)
+        val patch = BackgroundInpainter.estimate(rgb, cover, charSizePx = 24f, frame = IntRect(0, 0, w, h))
+        assertNotNull(patch)
+        assertTrue(patch.isGradient, "gradient should be flagged")
+        assertTrue(patch.sourceRect.left > 32, "clean patch must stay strictly inside panel border x > 32, got left=${patch.sourceRect.left}")
+        val topLuma = ColorSampler.relativeLuminance(patch.pixels[patch.width / 2])
+        val botLuma = ColorSampler.relativeLuminance(patch.pixels[(patch.height - 1) * patch.width + patch.width / 2])
+        assertTrue(topLuma > botLuma + 0.15f, "top of reconstructed patch ($topLuma) must be clearly brighter than bottom ($botLuma)")
+    }
 }
