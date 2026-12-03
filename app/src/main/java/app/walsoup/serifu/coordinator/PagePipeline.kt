@@ -62,6 +62,8 @@ class PagePipeline(
         retiled: List<OcrLine>,
         outcome: ClusterOutcome,
         settings: Settings,
+        densityOverride: Float? = null,
+        safeBounds: IntRect? = null,
     ): RenderPage? {
         val ai = remoteAi ?: return null
         val result = ai.translatePage(request)
@@ -76,6 +78,8 @@ class PagePipeline(
             debugClusters = clusters,
             debugWalls = outcome.inkWalls,
             debugDropped = outcome.droppedFurigana,
+            densityOverride = densityOverride,
+            safeBounds = safeBounds,
         )
     }
 
@@ -86,16 +90,19 @@ class PagePipeline(
         pill: IntRect?,
         previousLines: List<String>,
         now: () -> Long,
+        densityOverride: Float? = null,
+        safeBounds: IntRect? = null,
     ): Lettering {
         val frameWidth = frame.bitmap.width
         val frameHeight = frame.bitmap.height
+        val effectiveDensity = (densityOverride ?: metrics.density).coerceAtLeast(0.5f)
         val clusterStarted = now()
         val retiled = retiler.retile(lines, frame, settings.sourceLanguage, ocr)
         val config = ClusterConfig(
             source = settings.sourceLanguage,
             frameWidth = frameWidth,
             frameHeight = frameHeight,
-            patchPadPx = dp(Tuning.PATCH_PAD_DP),
+            patchPadPx = (Tuning.PATCH_PAD_DP * effectiveDensity).roundToInt().coerceAtLeast(1),
             skipLatin = settings.skipLatinText && settings.sourceLanguage.isCjk,
             pill = pill,
         )
@@ -126,7 +133,7 @@ class PagePipeline(
                     charBudget = CharBudget.of(
                         cluster.letteringRect.width.toFloat(),
                         cluster.letteringRect.height.toFloat(),
-                        metrics.density,
+                        effectiveDensity,
                     ),
                 )
             },
@@ -178,6 +185,8 @@ class PagePipeline(
             debugClusters = clusters,
             debugWalls = outcome.inkWalls,
             debugDropped = outcome.droppedFurigana,
+            densityOverride = densityOverride,
+            safeBounds = safeBounds,
         )
         val laidOut = now()
         return Lettering(

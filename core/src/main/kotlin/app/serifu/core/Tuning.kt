@@ -89,6 +89,13 @@ object Tuning {
     const val INK_WALL_RAY_HITS_REQUIRED = 2
     const val SAMPLE_RING_PX = 3
     const val PILL_MASK_RING_PX = 4
+    const val PILL_OVERLAP_DROP_FRACTION = 0.50f
+    /** Full-res luma contrast delta for reinforcing 1–2 px bubble walls at quarter scale. */
+    const val WALL_FULL_RES_DELTA = 0.30f
+    /** Minimum contrasting pixels in a 4x4 block to block quarter-scale flood-fill. */
+    const val WALL_FULL_RES_MIN_PIXELS = 2
+    /** Max per-channel RGB delta from modal interior before blocking flood on tinted bubbles. */
+    const val WALL_CHROMA_MAX_DELTA = 44
 
     const val FURIGANA_SIZE_RATIO = 0.6f
     const val FURIGANA_GAP_FACTOR = 0.6f
@@ -109,11 +116,23 @@ object Tuning {
     const val TAIL_WIDTH_RATIO = 0.72f
     /** Pull the clean in from the detected wall so the balloon outline survives. */
     const val CLEAN_WALL_INSET_PX = 1.25f
+    /** Extra inset for rectangular caption boxes so their ruled frame stays crisp. */
+    const val CAPTION_BORDER_INSET_PX = 2.0f
     /** How far the clean may reach past the mask to cover antialiased glyph edges. */
     const val CLEAN_COVER_PAD_PX = 3
     /** Same-colour stroke, in frame pixels, that hides the quarter-scale stair. */
     const val CLEAN_FEATHER_PX = 2f
+    /** Density-scaled feather width for organic bubble cleans. */
+    const val CLEAN_FEATHER_DP = 1.2f
     const val PATCH_PAD_DP = 4f
+    /** Below this ring stddev, FREE_TEXT sits on clean paper/solid tone rather than busy art. */
+    const val FREE_TEXT_UNIFORM_STDDEV_MAX = 0.10f
+    /** Soft concentric feather halo width around FREE_TEXT patches. */
+    const val FREE_TEXT_FEATHER_DP = 7f
+    /** Subtle contrast halo stroke around FREE_TEXT over textured art. */
+    const val FREE_TEXT_HALO_STROKE_DP = 1.6f
+    /** Reference short-side dp for resolution-independent book baking density. */
+    const val BOOK_REFERENCE_SHORT_DP = 360f
 
     const val FILL_SAMPLE_COUNT = 64
     const val RING_SAMPLE_COUNT = 48
@@ -194,6 +213,8 @@ object Tuning {
     const val OVERFLOW_WIDTH_FRACTION = 0.20f
     const val OVERFLOW_HEIGHT_FRACTION = 0.30f
     const val ABSOLUTE_MIN_FONT_SP = 8
+    const val EMERGENCY_MIN_FONT_SP = 6
+    const val COLLISION_MIN_GAP_DP = 6f
     const val LETTER_SPACING_CAPS = 0.035f
     const val LETTER_SPACING_DIALOGUE = 0.012f
     const val LETTER_SPACING_SHOUT = 0.06f
@@ -217,6 +238,9 @@ object Tuning {
     const val SFX_MAX_SP = 14
     const val SFX_ANGLE_CLAMP_DEG = 12f
     const val SFX_OUTLINE_STROKE_DP = 3.5f
+    const val SFX_OUTLINE_FONT_RATIO = 0.24f
+    const val SFX_OUTLINE_MIN_DP = 2.0f
+    const val SFX_OUTLINE_MAX_DP = 5.5f
     const val SHOW_FADE_MS = 90
     const val UPGRADE_CROSSFADE_MS = 150
     const val PEEK_HIDE_MS = 80

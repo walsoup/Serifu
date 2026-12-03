@@ -122,7 +122,6 @@ class BookTranslationService : Service() {
         )
         val pipeline = PagePipeline(this, translator, LetteringRenderer(this), ocr, remoteAi = remoteAi)
         val painter = RenderPagePainter()
-        val density = resources.displayMetrics.density
         val inDir = store.inDir(jobId)
         val outDir = store.outDir(jobId).apply { mkdirs() }
 
@@ -142,7 +141,6 @@ class BookTranslationService : Service() {
                         pipeline = pipeline,
                         painter = painter,
                         settings = settings,
-                        density = density,
                     )
                 }
                 job = job.copy(
@@ -179,7 +177,6 @@ class BookTranslationService : Service() {
         pipeline: PagePipeline,
         painter: RenderPagePainter,
         settings: Settings,
-        density: Float,
     ) {
         val bitmap = BookIngestor.decodeSampledBitmap(inFile) ?: return
         try {
@@ -202,6 +199,9 @@ class BookTranslationService : Service() {
 
             if (lines.isNotEmpty()) {
                 val frame = buildCapturedFrame(bitmap)
+                // Resolution-independent density so baked book pages look identical
+                // across phones, tablets, and arbitrary CBZ/PDF scan resolutions.
+                val bookDensity = LetteringRenderer.bookDensity(bitmap.width, bitmap.height)
                 val lettering = pipeline.letter(
                     lines = lines,
                     frame = frame,
@@ -209,6 +209,7 @@ class BookTranslationService : Service() {
                     pill = null,
                     previousLines = emptyList(),
                     now = { SystemClock.uptimeMillis() },
+                    densityOverride = bookDensity,
                 )
                 val page = if (pipeline.hasAiConfigured(settings) && lettering.request != null && lettering.outcome != null) {
                     pipeline.translateWithAi(
@@ -220,13 +221,14 @@ class BookTranslationService : Service() {
                         retiled = lettering.retiled,
                         outcome = lettering.outcome,
                         settings = settings,
+                        densityOverride = bookDensity,
                     ) ?: lettering.page
                 } else {
                     lettering.page
                 }
                 if (page != null) {
                     val canvas = Canvas(bitmap)
-                    painter.draw(canvas, page, density)
+                    painter.draw(canvas, page, bookDensity)
                 }
             }
 
@@ -248,26 +250,17 @@ class BookTranslationService : Service() {
         }
     }
 
-    private fun buildCapturedFrame(bitmap: Bitmap): CapturedFrame {
+    internal fun buildCapturedFrame(bitmap: Bitmap): CapturedFrame {
         val w = bitmap.width
         val h = bitmap.height
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        val lumaBytes = ByteArray(w * h)
-        for (i in pixels.indices) {
-            val p = pixels[i]
-            val r = (p shr 16) and 0xFF
-            val g = (p shr 8) and 0xFF
-            val b = p and 0xFF
-            lumaBytes[i] = ((r * 77 + g * 150 + b * 29) shr 8).toByte()
-        }
-        val full = LumaImage(w, h, lumaBytes)
-        val qw = (w / 4).coerceAtLeast(1)
-        val qh = (h / 4).coerceAtLeast(1)
-        val tw = (qw / 4).coerceAtLeast(1)
-        val th = (qh / 4).coerceAtLeast(1)
-        val quarter = LumaImage(qw, qh, ByteArray(qw * qh))
-        val tiny = LumaImage(tw, th, ByteArray(tw * th))
+        // Build the exact same BT.709 1x -> 4x -> 16x luma pyramid hierarchically
+        // so BubbleRegionEstimator, BubbleClassifier, and InkWallDetector behave
+        // identically on baked books and live screen captures with low peak memory.
+        val full = LumaMath.boxDownsample(pixels, w, h, 1)
+        val quarter = LumaMath.downsampleLuma(full, app.serifu.core.Tuning.LUMA_PYRAMID_QUARTER)
+        val tiny = LumaMath.downsampleLuma(quarter, app.serifu.core.Tuning.SCROLL_FINE_SCALE)
         return CapturedFrame(
             bitmap = bitmap,
             luma = LumaPyramid(full, quarter, tiny),

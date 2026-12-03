@@ -52,7 +52,7 @@ object SpeechBubbleClusterer {
         val furigana = if (config.source == SourceLanguage.JA) {
             FuriganaFilter.filter(kept)
         } else {
-            FuriganaFilter.Result(kept, emptyList())
+            FuriganaFilter.Result(kept, emptyList(), emptyMap())
         }
         val unionFind = UnionFind(furigana.kept.size)
         for (left in furigana.kept.indices) {
@@ -62,7 +62,7 @@ object SpeechBubbleClusterer {
         }
         val frame = IntRect(0, 0, config.frameWidth, config.frameHeight)
         val built = unionFind.groups().mapNotNull { indexes ->
-            build(indexes.map { furigana.kept[it] }, config, frame)
+            build(indexes.map { furigana.kept[it] }, furigana.attachedBoxes, config, frame)
         }
         return ReadingOrder.sort(built, config.source, config.frameHeight)
             .mapIndexed { index, cluster -> cluster.copy(id = index) }
@@ -84,7 +84,7 @@ object SpeechBubbleClusterer {
         val furigana = if (config.source == SourceLanguage.JA) {
             FuriganaFilter.filter(kept)
         } else {
-            FuriganaFilter.Result(kept, emptyList())
+            FuriganaFilter.Result(kept, emptyList(), emptyMap())
         }
         val members = furigana.kept
         val unionFind = UnionFind(members.size)
@@ -104,7 +104,7 @@ object SpeechBubbleClusterer {
         }
         val frame = IntRect(0, 0, config.frameWidth, config.frameHeight)
         val prelim = unionFind.groups().mapNotNull { indexes ->
-            prelimBuild(indexes.map { members[it] }, config, frame)
+            prelimBuild(indexes.map { members[it] }, furigana.attachedBoxes, config, frame)
         }
         if (prelim.isEmpty()) {
             return ClusterOutcome(emptyList(), walls, furigana.dropped.map { it.line })
@@ -119,7 +119,7 @@ object SpeechBubbleClusterer {
             val mergeUf = UnionFind(enriched.size)
             for (i in enriched.indices) {
                 for (j in i + 1 until enriched.size) {
-                    if (sharesBubble(enriched[i], enriched[j])) {
+                    if (sharesBubble(enriched[i], enriched[j], vision)) {
                         mergeUf.union(i, j)
                     }
                 }
@@ -130,7 +130,7 @@ object SpeechBubbleClusterer {
                 } else {
                     val combinedLines = group.flatMap { prelim[it].filteredMembers }
                         .distinctBy { it.line.box }
-                    val mergedPrelim = prelimBuild(combinedLines, config, frame)
+                    val mergedPrelim = prelimBuild(combinedLines, furigana.attachedBoxes, config, frame)
                     if (mergedPrelim != null) {
                         enrich(mergedPrelim, config, vision, medianChar)
                     } else {
@@ -147,6 +147,7 @@ object SpeechBubbleClusterer {
     private data class Prelim(
         val orientation: Orientation,
         val unionRect: IntRect,
+        val coverRect: IntRect,
         val sourceText: String,
         val charSizePx: Float,
         val angleDeg: Float,
@@ -155,7 +156,12 @@ object SpeechBubbleClusterer {
         val filteredMembers: List<FilteredLine>,
     )
 
-    private fun prelimBuild(members: List<FilteredLine>, config: ClusterConfig, frame: IntRect): Prelim? {
+    private fun prelimBuild(
+        members: List<FilteredLine>,
+        attachedFurigana: Map<FilteredLine, List<IntRect>>,
+        config: ClusterConfig,
+        frame: IntRect,
+    ): Prelim? {
         if (members.isEmpty()) return null
         val lines = members.map { it.line }
         val orientation = ReadingOrder.majority(members.map { it.orientation }, config.source)
@@ -163,11 +169,18 @@ object SpeechBubbleClusterer {
         if (sourceText.isEmpty()) return null
         var union = IntRect.Empty
         for (line in lines) union = union.union(line.box)
+        var cover = union
+        for (m in members) {
+            val furi = attachedFurigana[m] ?: continue
+            for (box in furi) cover = cover.union(box)
+        }
+        cover = cover.intersect(frame).let { if (it.isEmpty) union else it }
         val sizes = members.map { it.charSize }.sorted()
         val anchor = members.maxBy { it.charSize }
         return Prelim(
             orientation = orientation,
             unionRect = union,
+            coverRect = cover,
             sourceText = sourceText,
             charSizePx = sizes[sizes.size / 2],
             angleDeg = anchor.line.angleDeg,
@@ -188,6 +201,9 @@ object SpeechBubbleClusterer {
             unionRect = part.unionRect,
             charSizePx = part.charSizePx,
             padPx = config.patchPadPx,
+            full = vision.full,
+            rgb = vision.rgb,
+            coverRect = part.coverRect,
         )
         val ringStd = BubbleClassifier.ringStddev(vision.quarter, part.unionRect)
         val kind = BubbleClassifier.classify(
@@ -198,18 +214,26 @@ object SpeechBubbleClusterer {
             medianCharSizePx = medianChar,
             orientation = part.orientation,
         )
-        val fill = if (region.mask != null) {
-            ColorSampler.sampleFill(region.mask, vision.rgb)
+        val fill: Int
+        val effectiveStd: Float
+        if (region.mask != null) {
+            fill = ColorSampler.sampleFill(region.mask, vision.rgb, excludeRect = part.coverRect)
+            effectiveStd = ringStd
         } else {
-            ColorSampler.sampleRing(part.unionRect, config.patchPadPx, vision.rgb)
+            val stats = ColorSampler.sampleRingStats(part.coverRect, config.patchPadPx, vision.rgb)
+            fill = stats.fillColor
+            effectiveStd = max(ringStd, stats.lumaStddev)
         }
+        val frame = IntRect(0, 0, config.frameWidth, config.frameHeight)
+        val patchRect = region.patchRect.union(part.coverRect.expand(config.patchPadPx)).intersect(frame)
+            .let { if (it.isEmpty) region.patchRect else it }
         return SpeechBubbleCluster(
             id = 0,
             kind = kind,
             sourceText = part.sourceText,
             orientation = part.orientation,
             unionRect = part.unionRect,
-            patchRect = region.patchRect,
+            patchRect = patchRect,
             letteringRect = region.letteringRect,
             bubbleMask = region.mask,
             fillColor = fill,
@@ -217,10 +241,17 @@ object SpeechBubbleClusterer {
             charSizePx = part.charSizePx,
             angleDeg = part.angleDeg,
             members = part.members,
+            ringStddev = effectiveStd,
+            coverRect = part.coverRect,
         )
     }
 
-    private fun build(members: List<FilteredLine>, config: ClusterConfig, frame: IntRect): SpeechBubbleCluster? {
+    private fun build(
+        members: List<FilteredLine>,
+        attachedFurigana: Map<FilteredLine, List<IntRect>>,
+        config: ClusterConfig,
+        frame: IntRect,
+    ): SpeechBubbleCluster? {
         if (members.isEmpty()) return null
         val lines = members.map { it.line }
         val orientation = ReadingOrder.majority(members.map { it.orientation }, config.source)
@@ -228,8 +259,13 @@ object SpeechBubbleClusterer {
         if (sourceText.isEmpty()) return null
         var union = IntRect.Empty
         for (line in lines) union = union.union(line.box)
-        val patch = union.expand(config.patchPadPx).intersect(frame).let { clipped ->
-            if (clipped.isEmpty) union else clipped
+        var cover = union
+        for (m in members) {
+            val furi = attachedFurigana[m] ?: continue
+            for (box in furi) cover = cover.union(box)
+        }
+        val patch = cover.expand(config.patchPadPx).intersect(frame).let { clipped ->
+            if (clipped.isEmpty) cover else clipped
         }
         val sizes = members.map { it.charSize }.sorted()
         val anchor = members.maxBy { it.charSize }
@@ -247,13 +283,12 @@ object SpeechBubbleClusterer {
             charSizePx = sizes[sizes.size / 2],
             angleDeg = anchor.line.angleDeg,
             members = lines,
+            ringStddev = 0f,
+            coverRect = cover,
         )
     }
 
-    private fun merges(left: FilteredLine, right: FilteredLine): Boolean {
-        if (!mergesBasic(left, right)) return false
-        return true
-    }
+    private fun merges(left: FilteredLine, right: FilteredLine): Boolean = mergesBasic(left, right)
 
     private fun mergesBasic(left: FilteredLine, right: FilteredLine): Boolean {
         if (!compatible(left.orientation, right.orientation)) return false
@@ -275,11 +310,7 @@ object SpeechBubbleClusterer {
     private fun closeEnough(left: FilteredLine, right: FilteredLine, charSize: Float): Boolean {
         val a = left.line.box
         val b = right.line.box
-        val orientation = when {
-            left.orientation == right.orientation -> left.orientation
-            left.orientation == Orientation.UNKNOWN -> right.orientation
-            else -> left.orientation
-        }
+        val orientation = pairOrientation(left, right)
         return when (orientation) {
             Orientation.VERTICAL -> {
                 val minH = min(a.height, b.height).coerceAtLeast(1)
@@ -301,14 +332,26 @@ object SpeechBubbleClusterer {
         return sqrt(dx * dx + dy * dy)
     }
 
-    private fun sharesBubble(a: SpeechBubbleCluster, b: SpeechBubbleCluster): Boolean {
+    private fun sharesBubble(a: SpeechBubbleCluster, b: SpeechBubbleCluster, vision: VisionInputs): Boolean {
+        // Never fuse distinct bubble classes like CAPTION + DIALOGUE or SFX without masks.
         if (a.kind != b.kind) {
+            if (a.kind == BubbleKind.CAPTION || b.kind == BubbleKind.CAPTION) return false
             if (a.kind == BubbleKind.SFX || b.kind == BubbleKind.SFX) {
                 if (a.bubbleMask == null || b.bubbleMask == null) return false
                 val small = min(a.charSizePx, b.charSizePx)
                 val large = max(a.charSizePx, b.charSizePx)
                 if (small <= 0f || large / small > Tuning.SIZE_COMPAT_RATIO) return false
             }
+        }
+        // Respect ink walls between the two clusters so post-enrichment merging
+        // never undoes a legitimate border split.
+        val sepOrientation = if (RectMath.gapX(a.unionRect, b.unionRect) >= RectMath.gapY(a.unionRect, b.unionRect)) {
+            Orientation.VERTICAL
+        } else {
+            Orientation.HORIZONTAL
+        }
+        if (InkWallDetector.hasWall(a.unionRect, b.unionRect, sepOrientation, vision.full, vision.refUnit)) {
+            return false
         }
 
         val patchInter = a.patchRect.intersect(b.patchRect)
@@ -335,10 +378,12 @@ object SpeechBubbleClusterer {
         val bCenterInA = a.patchRect.contains(b.unionRect.centerX, b.unionRect.centerY) ||
             a.letteringRect.contains(b.unionRect.centerX, b.unionRect.centerY)
 
-        val maskPresent = a.bubbleMask != null || b.bubbleMask != null
+        val maskPresent = a.bubbleMask != null && b.bubbleMask != null
         val letteringThreshold = if (maskPresent) Tuning.BUBBLE_MERGE_LETTERING_OVERLAP else Tuning.BUBBLE_MERGE_FALLBACK_OVERLAP
         val patchThreshold = if (maskPresent) Tuning.BUBBLE_MERGE_PATCH_OVERLAP else Tuning.BUBBLE_MERGE_FALLBACK_OVERLAP
 
-        return letteringOverlap >= letteringThreshold || patchOverlap >= patchThreshold || (aCenterInB && bCenterInA)
+        return letteringOverlap >= letteringThreshold ||
+            patchOverlap >= patchThreshold ||
+            (maskPresent && (aCenterInB || bCenterInA))
     }
 }
