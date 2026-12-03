@@ -69,8 +69,8 @@ import app.walsoup.serifu.ui.design.ActionStyle
 import app.walsoup.serifu.ui.design.apiSetupCta
 import app.walsoup.serifu.ui.design.BrandLockup
 import app.walsoup.serifu.ui.design.Hairline
-import app.walsoup.serifu.ui.design.Pill
 import app.walsoup.serifu.ui.design.ScriptCell
+import app.walsoup.serifu.ui.design.SegmentedControl
 import app.walsoup.serifu.ui.design.Serifu
 import app.walsoup.serifu.ui.design.SettingLine
 import app.walsoup.serifu.ui.design.engineSummaryLabel
@@ -313,15 +313,12 @@ fun HomeScreen(
                     color = c.text,
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TriggerMode.entries.forEach { mode ->
-                        Pill(
-                            text = mode.label(),
-                            selected = settings.mode == mode,
-                            onClick = { viewModel.update { it.copy(mode = mode) } },
-                        )
-                    }
-                }
+                val triggerModes = TriggerMode.entries
+                SegmentedControl(
+                    options = triggerModes.map { it.label() },
+                    selectedIndex = triggerModes.indexOf(settings.mode).coerceAtLeast(0),
+                    onSelect = { index -> viewModel.update { it.copy(mode = triggerModes[index]) } },
+                )
             }
             Spacer(Modifier.height(6.dp))
             Text(
@@ -479,7 +476,7 @@ fun HomeScreen(
                 canOpenReader -> ActionButton(
                     text = stringResource(R.string.home_sample_page),
                     onClick = { context.startActivity(Intent(context, TestPageActivity::class.java)) },
-                    style = ActionStyle.Tonal,
+                    style = ActionStyle.Ghost,
                 )
                 else -> ActionButton(
                     text = stringResource(R.string.home_sample_page),
@@ -551,7 +548,7 @@ private fun ReaderPickerDialog(
             ActionButton(
                 text = stringResource(R.string.close),
                 onClick = onDismiss,
-                style = ActionStyle.Tonal,
+                style = ActionStyle.Ghost,
             )
         },
         shape = RoundedCornerShape(Serifu.radiusSurface),

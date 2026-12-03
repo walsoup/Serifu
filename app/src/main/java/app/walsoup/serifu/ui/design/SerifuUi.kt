@@ -325,7 +325,7 @@ fun SealMark(modifier: Modifier = Modifier, size: Dp = 32.dp, glyph: String = "ã
     }
 }
 
-/** Ink-filled pill when selected, outlined when not. A 44dp-high radio-style choice. */
+/** Ink-filled pill when selected, outlined when not. A 48dp-high radio-style choice. */
 @Composable
 fun Pill(
     text: String,
@@ -343,7 +343,7 @@ fun Pill(
 
     Box(
         modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
             .background(bgColor)
             .border(1.5.dp, borderColor, shape)
@@ -588,7 +588,7 @@ fun ActionButton(
             .heightIn(min = 52.dp)
             .clip(shape)
             .background(bg)
-            .then(if (style == ActionStyle.Ghost) Modifier.border(1.5.dp, c.hairline, shape) else Modifier)
+            .then(if (style == ActionStyle.Ghost) Modifier.border(1.5.dp, c.text.copy(alpha = 0.55f), shape) else Modifier)
             .clickable(enabled = enabled, role = Role.Button) {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick()
@@ -813,7 +813,7 @@ fun StatusBadge(
     }
 }
 
-/** Equal-width segments for 2 or 3 short options. The active segment is paper. */
+/** Equal-width segments for 2 or 3 short options. Active segment uses the selection fill (paper in dark, ink in light). */
 @Composable
 fun SegmentedControl(
     options: List<String>,
@@ -828,11 +828,11 @@ fun SegmentedControl(
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 52.dp)
             .clip(outer)
             .background(c.inactive)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         options.forEachIndexed { index, label ->
@@ -840,9 +840,9 @@ fun SegmentedControl(
             Box(
                 Modifier
                     .weight(1f)
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 48.dp)
                     .clip(inner)
-                    .background(if (selected) c.bg else Color.Transparent)
+                    .background(if (selected) c.text else Color.Transparent)
                     .selectable(selected = selected, role = Role.RadioButton) {
                         tick()
                         onSelect(index)
@@ -856,7 +856,7 @@ fun SegmentedControl(
                         fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     ),
-                    color = if (selected) c.text else c.textSecondary,
+                    color = if (selected) c.bg else c.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -866,7 +866,7 @@ fun SegmentedControl(
     }
 }
 
-/** Wrapping chips for 4 or more options. The active chip is paper, with no checkmark. */
+/** Wrapping chips for 4 or more options. Active chip uses the selection fill with no checkmark. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChipGrid(
@@ -887,13 +887,13 @@ fun ChipGrid(
             val selected = index == selectedIndex
             Box(
                 Modifier
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .widthIn(max = 240.dp)
                     .clip(shape)
-                    .background(if (selected) c.bg else Color.Transparent)
+                    .background(if (selected) c.text else Color.Transparent)
                     .border(
                         width = if (selected) 1.5.dp else 1.dp,
-                        color = if (selected) c.text else c.hairline,
+                        color = if (selected) c.text else c.inactive,
                         shape = shape,
                     )
                     .selectable(selected = selected, role = Role.RadioButton) {
@@ -909,7 +909,7 @@ fun ChipGrid(
                         fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     ),
-                    color = if (selected) c.text else c.textSecondary,
+                    color = if (selected) c.bg else c.textSecondary,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,

@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -190,10 +189,7 @@ fun ActiveModelStatusCard(
     val storageBergamotCount = bergamotInstalled.size
     val storageBergamotBytes = bergamotInstalled.sumOf { it.bytes }
     val storageMlKitCount = downloadedCodes.size
-    val storageMlKitBytes = downloadedCodes.sumOf { code ->
-        mlKitOnDisk[code]
-            ?: (LanguageModelManager.ALL_PACKS.firstOrNull { it.code == code }?.sizeMb ?: 30) * 1024L * 1024L
-    }
+    val storageMlKitBytes = downloadedCodes.sumOf { code -> mlKitPackBytes(code, mlKitOnDisk) }
 
     if (usingApiOnly) {
         if (!apiConfigured) {
@@ -545,11 +541,7 @@ fun ActiveModelStatusCard(
     }
 
     if (showReadyState) {
-        val onDiskMb = neededCodes.sumOf { code ->
-            val measured = mlKitOnDisk[code]
-            if (measured != null && measured > 0L) bytesToMb(measured)
-            else LanguageModelManager.ALL_PACKS.firstOrNull { it.code == code }?.sizeMb ?: 30
-        }
+        val onDiskMb = bytesToMb(neededCodes.sumOf { code -> mlKitPackBytes(code, mlKitOnDisk) })
         StatusCardContainer(attention = false, modifier = modifier) {
             Text(
                 text = stringResource(R.string.model_status_ready_pair, sourceName, targetLabel),
@@ -656,6 +648,14 @@ private data class PendingCellularDownload(
 internal fun bytesToMb(bytes: Long): Int =
     ((bytes + 512L * 1024L) / (1024L * 1024L)).toInt().coerceAtLeast(1)
 
+/** Shared on-disk size for an ML Kit pack, falling back to catalog estimate when unmeasured. */
+internal fun mlKitPackBytes(code: String, onDiskBytes: Map<String, Long>): Long =
+    onDiskBytes[code]?.takeIf { it > 0L }
+        ?: (LanguageModelManager.ALL_PACKS.firstOrNull { it.code == code }?.sizeMb ?: 30) * 1024L * 1024L
+
+internal fun mlKitPackMb(code: String, onDiskBytes: Map<String, Long>): Int =
+    bytesToMb(mlKitPackBytes(code, onDiskBytes))
+
 @Composable
 private fun progressLabel(downloadedBytes: Long, totalBytes: Long): String {
     val downMb = (downloadedBytes / (1024L * 1024L)).toInt()
@@ -665,17 +665,14 @@ private fun progressLabel(downloadedBytes: Long, totalBytes: Long): String {
 }
 
 @Composable
-private fun readyAccent(): Color {
-    val c = Serifu.colors
-    return if (c.bg.luminance() > 0.5f) Color(0xFF2F6B45) else Color(0xFF8FCB9B)
-}
+private fun readyAccent(): Color = Serifu.colors.positive
 
 @Composable
 private fun CompactCancelButton(onClick: () -> Unit) {
     val c = Serifu.colors
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -708,15 +705,15 @@ private fun StorageSummaryCaption(
 ) {
     if (bergamotCount == 0 && mlKitCount == 0) return
     val totalMb = bytesToMb(bergamotBytes + mlKitBytes)
+    val counts = when {
+        bergamotCount > 0 && mlKitCount > 0 -> stringResource(R.string.pass_storage_both, bergamotCount, mlKitCount)
+        bergamotCount > 0 -> stringResource(R.string.pass_storage_bergamot, bergamotCount)
+        else -> stringResource(R.string.pass_storage_mlkit, mlKitCount)
+    }
     Spacer(Modifier.height(8.dp))
     Text(
-        text = stringResource(
-            R.string.home_storage_summary,
-            totalMb,
-            bergamotCount,
-            mlKitCount,
-        ),
-        style = Serifu.type.monoSmall,
+        text = stringResource(R.string.pass_storage_summary, totalMb, counts),
+        style = Serifu.type.caption,
         color = Serifu.colors.textSecondary,
     )
 }

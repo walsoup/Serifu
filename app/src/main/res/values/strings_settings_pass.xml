@@ -6,6 +6,9 @@
     <string name="pass_source_language">Source language</string>
     <string name="pass_behavior_title">Behavior</string>
     <string name="pass_downloading_badge">Downloading</string>
+    <string name="pass_needed_badge">Needed</string>
+    <string name="pass_unavailable_badge">Unavailable</string>
+    <string name="pass_fallback_active_ready">Active fallback: ML Kit ready</string>
 
     <!-- Live Bergamot progress, one total: "12 / 52 MB · 23%" -->
     <string name="pass_progress_bytes">%1$d / %2$d MB · %3$d%%</string>
@@ -23,12 +26,15 @@
     <!-- Stronger warning when deleting the active model -->
     <string name="pass_delete_active_title">Delete the active model?</string>
     <string name="pass_delete_active_body">Serifu falls back to ML Kit for %1$s → %2$s until you download it again</string>
+    <string name="pass_delete_active_mlkit_body">Serifu needs %1$s for %2$s → %3$s. You will need to download it again before translating offline</string>
 
     <!-- Engine mode segmented descriptions, shown inside every option -->
     <string name="pass_mode_ondevice_desc">Offline on this phone</string>
     <string name="pass_mode_progressive_desc">Offline first, then AI</string>
     <string name="pass_mode_aionly_desc">Waits for the AI reply</string>
     <string name="pass_engine_saved_caption">Saved · %1$s → %2$s ready on %3$s</string>
+    <string name="pass_engine_missing_model_caption">Saved · %1$s → %2$s model not downloaded yet</string>
+    <string name="pass_engine_missing_key_caption">Saved · API key required for %1$s</string>
     <string name="pass_engine_ai_engine">AI</string>
     <string name="pass_engine_hybrid_engine">%1$s + AI</string>
 
