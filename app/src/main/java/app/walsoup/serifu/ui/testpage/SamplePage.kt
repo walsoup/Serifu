@@ -52,9 +52,6 @@ val BLACK_JACK_PAGES: List<String> = listOf(
     "manga/blackjack/page_008.webp",
 )
 
-/** Volume 1 of 'Say Hello to Black Jack' runs 209 pages; this sample ships the first four. */
-const val BLACK_JACK_VOLUME_PAGES = 209
-
 /**
  * Sample vertical scrolling reader for 'Say Hello to Black Jack' (ブラックジャックによろしく)
  * by Shuho Sato (佐藤秀峰), 4 sample pages, released royalty-free for secondary use.

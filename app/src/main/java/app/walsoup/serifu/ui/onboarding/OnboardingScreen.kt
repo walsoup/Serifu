@@ -534,7 +534,7 @@ private fun LanguagesStep(
                 ActionButton(
                     text = stringResource(R.string.model_download_now, totalMb),
                     onClick = { requestDownload(missing.toSet()) },
-                    style = ActionStyle.Tonal,
+                    style = ActionStyle.Ghost,
                 )
             }
         }

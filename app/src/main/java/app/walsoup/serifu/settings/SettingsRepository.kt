@@ -84,7 +84,10 @@ object KnownReaders {
         "com.surfshark.vpnclient.android",
         "com.privateinternetaccess.android",
         "com.protonvpn.android",
+        "com.mullvad.mullvadvpn",
+        "com.tailscale.ipn",
         "com.wireguard.android",
+        "org.wireguard.android",
         "de.blinkt.openvpn",
         "net.openvpn.openvpn",
         "com.windscribe.vpn",
@@ -97,6 +100,8 @@ object KnownReaders {
         "com.agilebits.onepassword",
         "com.dashlane",
         "proton.android.pass",
+        "com.proton.pass.android",
+        "com.enpass.enpass",
         "com.authy.authy",
         "com.google.android.apps.authenticator2",
         "keepass2android.keepass2android",
@@ -129,12 +134,44 @@ object KnownReaders {
         "com.samsung.android.lool",
     )
 
+    private val deniedKeywords = listOf(
+        "vpn",
+        "wireguard",
+        "openvpn",
+        "tailscale",
+        "zerotier",
+        "bitwarden",
+        "keepass",
+        "1password",
+        "lastpass",
+        "dashlane",
+        "protonpass",
+        "enpass",
+        "authenticator",
+        "launcher",
+        "keyboard",
+        "inputmethod",
+        "packageinstaller",
+        "systemui",
+        "filemanager",
+        "calculator",
+        "deskclock",
+        "alarmclock",
+        "dialer",
+        "settings",
+    )
+
     val packages: List<String> = (catalog + extraPackages + browsers).distinct()
 
     /** Auto-seeded on first run: manga and book readers, never browsers or utilities. */
     val autoSeed: List<String> = packages.filter { it !in browsers && it !in denied }
 
-    fun isDenied(packageName: String): Boolean = packageName in denied
+    fun isDenied(packageName: String): Boolean {
+        if (packageName in packages) return false
+        if (packageName in denied) return true
+        val id = packageName.lowercase()
+        return deniedKeywords.any { it in id }
+    }
 
     /** Exact display names shared by two or more apps. Those rows show the package id. */
     fun labelsThatNeedPackageId(labels: Collection<String>): Set<String> =

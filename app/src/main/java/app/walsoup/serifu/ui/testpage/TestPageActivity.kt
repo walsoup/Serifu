@@ -285,7 +285,7 @@ internal fun ReaderPage(
                 ) {
                     Box(
                         Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clickable(onClick = onBack),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -482,7 +482,7 @@ internal fun ReaderPage(
             enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
             exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
         ) {
-            val pageCount = if (viewMode == MangaViewMode.BLACK_JACK) BLACK_JACK_VOLUME_PAGES else 1
+            val pageCount = if (viewMode == MangaViewMode.BLACK_JACK) BLACK_JACK_PAGES.size else 1
             val topPage = if (viewMode == MangaViewMode.BLACK_JACK) {
                 (mangaListState.firstVisibleItemIndex + 1).coerceIn(1, BLACK_JACK_PAGES.size)
             } else {
@@ -500,7 +500,7 @@ internal fun ReaderPage(
                     ActionButton(
                         text = stringResource(R.string.sample_done_finish_setup),
                         onClick = onFinishSetup,
-                        style = ActionStyle.Tonal,
+                        style = ActionStyle.Ghost,
                     )
                 }
                 Row(

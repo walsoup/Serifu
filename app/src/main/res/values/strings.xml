@@ -76,7 +76,7 @@
     <string name="sfx_label">Sound effects</string>
     <string name="patrick_note">Patrick Hand reads more clearly in sentence case.</string>
 
-    <string name="behaviour_title">Behaviour</string>
+    <string name="behaviour_title">Behavior</string>
     <string name="settle_title">Scroll settle timer</string>
     <string name="settle_label">%1$d ms after you stop scrolling</string>
     <string name="settle_debounce">Capture delay</string>
@@ -228,7 +228,7 @@
     <string name="onboarding_step_04">STEP 04</string>
     <string name="onboarding_source_head">Source script</string>
     <string name="onboarding_source_body">Select the raw script on the pages you read. OCR models run locally on-device.</string>
-    <string name="onboarding_source_scripts">Available scripts</string>
+    <string name="onboarding_source_scripts">Source language</string>
     <string name="onboarding_downloads">Downloads</string>
     <string name="onboarding_restricted_head">Restricted settings</string>
     <string name="onboarding_restricted_body">Android blocks accessibility services on sideloaded apps until explicitly unlocked in App Info.</string>
@@ -254,16 +254,16 @@
     <string name="onboarding_note_readers_sub">Works seamlessly over Mihon, Kotatsu, browsers</string>
     <string name="cancel">Cancel</string>
     <string name="languages_label">Languages</string>
-    <string name="behaviour_label">Behaviour</string>
-    <string name="behaviour_settle_summary">Letters %1$d ms after you stop scrolling</string>
+    <string name="behaviour_label">Behavior</string>
+    <string name="behaviour_settle_summary">Translates %1$d ms after you stop scrolling</string>
     <string name="lettering_label">Lettering</string>
     <string name="direction_format">%1$s \u2192 %2$s</string>
     <string name="trigger_auto">Auto</string>
     <string name="trigger_manual">Manual</string>
     <string name="trigger_off">Off</string>
-    <string name="trigger_auto_hint">Letters each page once you stop scrolling.</string>
-    <string name="trigger_manual_hint">Letters a page only when you tap the pill.</string>
-    <string name="trigger_off_hint">Serifu stays idle and draws nothing.</string>
+    <string name="trigger_auto_hint">Translates each page once you stop scrolling</string>
+    <string name="trigger_manual_hint">Translates a page only when you tap the pill</string>
+    <string name="trigger_off_hint">Serifu stays idle and draws nothing</string>
     <string name="a11y_off_cta">Open accessibility settings</string>
     <string name="change_languages">Change languages</string>
     <string name="packs_title">Offline packs</string>
@@ -374,14 +374,14 @@
     <string name="home_status_no_readers">No reader apps selected yet</string>
     <string name="home_reader_picker_title">Open a reader app</string>
     <string name="home_reader_picker_subtitle">Serifu\'s floating pill attaches automatically when you open one of these apps.</string>
-    <string name="reader_apps_summary">Serifu letters only these apps</string>
+    <string name="reader_apps_summary">Serifu translates only these apps</string>
 
     <string name="onboarding_welcome_lede_dynamic">Manga screen translator. %1$d quick steps, then you\'re ready to read.</string>
-    <string name="onboarding_target_label">Translate into</string>
+    <string name="onboarding_target_label">Translate to</string>
     <string name="onboarding_offline_model_title">Offline translation pack</string>
     <string name="onboarding_offline_model_body">Translation runs offline on your phone. Download %1$s → %2$s now (~%3$d MB), or later when you first read.</string>
     <string name="onboarding_offline_model_ready">%1$s → %2$s packs are already on this phone.</string>
-    <string name="onboarding_service_restricted_hint">Switch greyed out? Allow restricted settings first</string>
+    <string name="onboarding_service_restricted_hint">Switch grayed out? Allow restricted settings first</string>
     <string name="onboarding_readers_recommended">Recommended readers</string>
     <string name="onboarding_readers_other">Other installed apps</string>
     <string name="onboarding_readers_browser_note">Browsers are included for web manga sites.</string>
@@ -395,7 +395,7 @@
     <string name="onboarding_pill_drag">Drag</string>
     <string name="onboarding_pill_drag_body">Move the pill out of the way.</string>
     <string name="onboarding_service_missing">Serifu is not authorized yet. Turn on the switch in Settings, then come back.</string>
-    <string name="onboarding_restricted_return">Back from App info? If the accessibility switch is no longer greyed out, continue. Otherwise repeat the steps above.</string>
+    <string name="onboarding_restricted_return">Back from App info? If the accessibility switch is no longer grayed out, continue. Otherwise repeat the steps above.</string>
 
     <string name="tooltip_model_tap">Missing %1$s pack. Tap to download in Serifu.</string>
     <string name="tooltip_wifi_tap">Unmetered Wi-Fi is required for the %1$s pack. Tap to manage in Serifu.</string>
