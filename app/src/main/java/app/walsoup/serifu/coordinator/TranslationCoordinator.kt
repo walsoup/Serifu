@@ -928,6 +928,8 @@ class TranslationCoordinator(
                     softFeatherPx = bubble.softFeatherPx,
                     clipToClean = bubble.clipToClean,
                     overhangPadPx = bubble.overhangPadPx,
+                    backgroundBitmap = bubble.backgroundBitmap,
+                    clipToPatch = bubble.clipToPatch,
                 ),
             )
         }

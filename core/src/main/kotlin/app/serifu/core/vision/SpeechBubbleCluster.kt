@@ -22,4 +22,6 @@ data class SpeechBubbleCluster(
     val ringStddev: Float = 0f,
     /** Full source glyph coverage box (includes attached dropped furigana). */
     val coverRect: IntRect = unionRect,
+    /** 2D harmonic-reconstructed background patch for borderless / FREE_TEXT over gradients or tone. */
+    val backgroundPatch: BackgroundPatch? = null,
 )

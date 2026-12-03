@@ -214,6 +214,12 @@ object SpeechBubbleClusterer {
             medianCharSizePx = medianChar,
             orientation = part.orientation,
         )
+        val frame = IntRect(0, 0, config.frameWidth, config.frameHeight)
+        val bgPatch = if (kind == BubbleKind.FREE_TEXT && region.mask == null) {
+            BackgroundInpainter.estimate(vision.rgb, part.coverRect, part.charSizePx, frame)
+        } else {
+            null
+        }
         val fill: Int
         val effectiveStd: Float
         if (region.mask != null) {
@@ -221,10 +227,9 @@ object SpeechBubbleClusterer {
             effectiveStd = ringStd
         } else {
             val stats = ColorSampler.sampleRingStats(part.coverRect, config.patchPadPx, vision.rgb)
-            fill = stats.fillColor
+            fill = bgPatch?.centerColor ?: stats.fillColor
             effectiveStd = max(ringStd, stats.lumaStddev)
         }
-        val frame = IntRect(0, 0, config.frameWidth, config.frameHeight)
         val patchRect = region.patchRect.union(part.coverRect.expand(config.patchPadPx)).intersect(frame)
             .let { if (it.isEmpty) region.patchRect else it }
         return SpeechBubbleCluster(
@@ -243,6 +248,7 @@ object SpeechBubbleClusterer {
             members = part.members,
             ringStddev = effectiveStd,
             coverRect = part.coverRect,
+            backgroundPatch = bgPatch,
         )
     }
 

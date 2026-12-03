@@ -14,6 +14,7 @@ import app.serifu.core.model.BubbleKind
  */
 class RenderPagePainter {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
@@ -50,8 +51,11 @@ class RenderPagePainter {
                 canvas.rotate(bubble.rotationDeg, bubble.patch.centerX(), bubble.patch.centerY())
             }
             fillPaint.color = bubble.fillColor
+            val bgBmp = bubble.backgroundBitmap
             val clean = bubble.cleanPath
-            if (clean != null) {
+            if (bgBmp != null) {
+                canvas.drawBitmap(bgBmp, null, bubble.patch, bitmapPaint)
+            } else if (clean != null) {
                 canvas.drawPath(clean, fillPaint)
                 if (bubble.seamless) {
                     strokePaint.strokeWidth = organicFeatherPx
@@ -108,7 +112,7 @@ class RenderPagePainter {
                 val clean = bubble.cleanPath
                 if (clean != null && bubble.clipToClean) {
                     canvas.clipPath(clean)
-                } else {
+                } else if (bubble.clipToPatch) {
                     val pad = bubble.overhangPadPx
                     clipRect.set(bubble.patch)
                     clipRect.inset(-pad, -pad)

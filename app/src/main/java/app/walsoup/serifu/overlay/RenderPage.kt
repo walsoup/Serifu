@@ -1,5 +1,6 @@
 package app.walsoup.serifu.overlay
 
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
@@ -33,6 +34,10 @@ class RenderBubble(
     val clipToClean: Boolean = false,
     /** Extra clip tolerance in frame pixels so italic/handwritten/diacritic overhangs are never sliced. */
     val overhangPadPx: Float = 0f,
+    /** Pre-feathered 2D harmonic background bitmap for borderless FREE_TEXT over gradients/screentone. */
+    val backgroundBitmap: Bitmap? = null,
+    /** When false (gradient-inpainted FREE_TEXT), text may extend cleanly past the tight glyph-cover patch. */
+    val clipToPatch: Boolean = true,
 )
 
 class RenderPage(
