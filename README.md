@@ -10,11 +10,11 @@ Serifu translates manga, manhua, and manhwa on an Android phone. It screenshots 
 - On-device translation with Mozilla Bergamot or ML Kit, or an optional OpenAI-compatible cloud backend
 - One-time language pack download (ML Kit ~30 MB per language; Bergamot ~20–55 MB per pair)
 
-This tree is version 1.0.0, with `applicationId` `app.walsoup.serifu` and `minSdk` 30.
+This tree is version 1.0.0-beta.1, with `applicationId` `app.walsoup.serifu` and `minSdk` 30.
 
 ## Download
 
-Get the latest APK from [Releases](https://github.com/walsoup/Serifu/releases/latest). Needs Android 11 or newer on an arm64 phone; first launch walks you through the restricted settings and accessibility service setup.
+The build to try is [1.0.0-beta.1](https://github.com/walsoup/Serifu/releases/tag/v1.0.0-beta.1), published as an untested prerelease. It needs Android 11 or newer on an arm64 phone. First launch walks you through the restricted settings and the accessibility service. Older builds stay on the [releases page](https://github.com/walsoup/Serifu/releases).
 
 ## Pages
 
@@ -110,8 +110,6 @@ flowchart LR
     Linen[":linen — design system"] --> UI
 ```
 
-Demo status: kept existing screenshots in `docs/` (home, settings, engine, HUD, sample, translated) and added the diagram above. A fresh capture needs an Android emulator or device (`needs-android-emulator`).
-
 ## Tests
 
 ```
@@ -155,4 +153,4 @@ Serifu's own code is source-available under the PolyForm Noncommercial License 1
 
 ## Status
 
-Serifu is tested on real devices. OCR and lettering may still improve between releases. If you find a bug or have feedback, please [open an issue](https://github.com/walsoup/Serifu/issues).
+1.0.0-beta.1 has not been checked on a phone. OCR and lettering may still change between releases. If you find a bug or have feedback, please [open an issue](https://github.com/walsoup/Serifu/issues).

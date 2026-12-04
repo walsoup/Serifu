@@ -124,16 +124,31 @@ jobs:
           path: ${{ steps.versioning.outputs.apk_name }}
           if-no-files-found: error
 
-      - name: Create draft release
+      - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.versioning.outputs.tag }}
           VERSION: ${{ steps.versioning.outputs.version }}
           APK_NAME: ${{ steps.versioning.outputs.apk_name }}
         run: |
-          cat > /tmp/notes.md <<NOTES
-          ### Serifu ${VERSION}
-
+          if echo "$VERSION" | grep -Eq "alpha|beta|rc|preview"; then
+            STATUS=$'**Untested.** This build has not been verified on a phone.\n\n'
+            PRERELEASE_FLAG="--prerelease"
+            DRAFT_FLAG="--draft=false"
+            LATEST_FLAG="--latest=false"
+            TITLE="Serifu ${TAG} (untested)"
+          else
+            STATUS=""
+            PRERELEASE_FLAG=""
+            DRAFT_FLAG="--draft"
+            LATEST_FLAG=""
+            TITLE="Serifu ${TAG}"
+          fi
+          {
+            echo "### Serifu ${VERSION}"
+            echo
+            printf '%s' "$STATUS"
+            cat <<EOF
           Serifu translates manga, manhua, and manhwa in place on your phone. It screenshots a reader app you choose, finds the speech bubbles, and draws English over them.
 
           - Japanese, Chinese, and Korean, plus Latin-script sources (English, French, Spanish, German, Italian, Portuguese)
@@ -149,16 +164,12 @@ jobs:
           One-time language pack download: ML Kit ~30 MB per language; Bergamot ~20–55 MB per pair.
 
           If you installed an earlier build, Android may refuse to install over it because signatures differ; uninstalling the old build resolves this.
-          NOTES
-
-          PRERELEASE_FLAG=""
-          if echo "$VERSION" | grep -Eq "alpha|beta|rc|preview"; then
-            PRERELEASE_FLAG="--prerelease"
-          fi
+          EOF
+          } > /tmp/notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_NAME" --clobber
-            gh release edit "$TAG" --draft $PRERELEASE_FLAG --title "Serifu ${TAG}" --notes-file /tmp/notes.md
+            gh release edit "$TAG" $DRAFT_FLAG $PRERELEASE_FLAG $LATEST_FLAG --title "$TITLE" --notes-file /tmp/notes.md
           else
-            gh release create "$TAG" --draft $PRERELEASE_FLAG --title "Serifu ${TAG}" --notes-file /tmp/notes.md "$APK_NAME"
+            gh release create "$TAG" $DRAFT_FLAG $PRERELEASE_FLAG $LATEST_FLAG --verify-tag --title "$TITLE" --notes-file /tmp/notes.md "$APK_NAME"
           fi
