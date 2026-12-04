@@ -15,13 +15,23 @@ class LumaImage(
         }
     }
 
-    operator fun get(x: Int, y: Int): Int = bytes[y * width + x].toInt() and 0xFF
+    operator fun get(x: Int, y: Int): Int {
+        require(x in 0 until width && y in 0 until height) {
+            "luma read ($x,$y) outside ${width}x$height"
+        }
+        return bytes[y * width + x].toInt() and 0xFF
+    }
 }
 
 object LumaMath {
     fun of(red: Int, green: Int, blue: Int): Int =
         (Tuning.LUMA_R * red + Tuning.LUMA_G * green + Tuning.LUMA_B * blue) shr 8
 
+    /**
+     * @param reuse when exactly the output size, it becomes the image's backing
+     *   store (aliased, not copied). The caller must not touch it afterwards;
+     *   the :app frame converter pools these buffers across frames.
+     */
     fun boxDownsample(
         pixels: IntArray,
         width: Int,
@@ -47,6 +57,36 @@ object LumaMath {
                     for (x in x0 until x1) {
                         val pixel = pixels[row + x]
                         sum += of((pixel shr 16) and 0xFF, (pixel shr 8) and 0xFF, pixel and 0xFF)
+                        count++
+                    }
+                }
+                bytes[oy * outW + ox] = (if (count == 0) 0 else sum / count).toByte()
+            }
+        }
+        return LumaImage(outW, outH, bytes)
+    }
+
+    /**
+     * Box-downsamples an existing [LumaImage] by [factor], avoiding repeated
+     * full-resolution RGB reads when building the 1x -> 4x -> 16x pyramid.
+     */
+    fun downsampleLuma(src: LumaImage, factor: Int): LumaImage {
+        require(factor >= 1)
+        val outW = (src.width / factor).coerceAtLeast(1)
+        val outH = (src.height / factor).coerceAtLeast(1)
+        val bytes = ByteArray(outW * outH)
+        for (oy in 0 until outH) {
+            val y0 = oy * factor
+            val y1 = minOf(y0 + factor, src.height)
+            for (ox in 0 until outW) {
+                val x0 = ox * factor
+                val x1 = minOf(x0 + factor, src.width)
+                var sum = 0
+                var count = 0
+                for (y in y0 until y1) {
+                    val row = y * src.width
+                    for (x in x0 until x1) {
+                        sum += src.bytes[row + x].toInt() and 0xFF
                         count++
                     }
                 }

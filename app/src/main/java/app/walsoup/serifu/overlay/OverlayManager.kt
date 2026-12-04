@@ -18,9 +18,9 @@ import app.serifu.core.model.TriggerMode
 
 interface OverlayEvents {
     fun onPillTap()
-    fun onPillDoubleTap()
     fun onPillOutside()
-    fun onPillLongPress()
+    fun onPillDoubleTap()
+    fun onPillHold(held: Boolean)
     fun onPillDocked(side: PillSide, yFraction: Float)
     fun hapticsEnabled(): Boolean
     fun onSource(language: SourceLanguage)
@@ -28,6 +28,7 @@ interface OverlayEvents {
     fun onPauseToggle()
     fun onPeek(held: Boolean)
     fun onOpenApp()
+    fun onOpenLanguages()
     fun onHudDismissed()
 }
 
@@ -39,6 +40,7 @@ class OverlayManager(
     val pill = FloatingControlPillView(service)
     private val hud = HudView(service)
     private val tooltip = TooltipView(service)
+    private var hudParams: WindowManager.LayoutParams? = null
     private val tooltipDismiss = Runnable { dismissTooltip() }
     private var attached = false
     var events: OverlayEvents? = null
@@ -91,15 +93,21 @@ class OverlayManager(
         if (!visible) dismissHud(animated = false)
     }
 
-    fun showHud(model: HudModel) {
+    fun showHud(model: HudModel, retried: Boolean = false) {
         if (isHudShowing) {
             dismissHud(animated = true)
             return
         }
+        val pillRect = pillRectOnScreen()
+        if (pillRect == null) {
+            if (!retried) {
+                pill.post { if (attached) showHud(model, retried = true) }
+            }
+            return
+        }
         hud.render(model)
         val geo = geometry()
-        val pillRect = pillRectOnScreen() ?: return
-        val width = service.dp(Tuning.HUD_WIDTH_DP) + service.dp(3)
+        val width = service.dp(Tuning.HUD_WIDTH_DP)
         hud.tailTowardEnd = pillRect.centerX > geo.width / 2
         hud.measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -107,6 +115,7 @@ class OverlayManager(
         )
         val height = hud.measuredHeight.coerceAtLeast(service.dp(44))
         val params = window(width, height, PILL_FLAGS)
+        hudParams = params
         val gap = service.dp(8)
         params.x = if (hud.tailTowardEnd) pillRect.left - width - gap else pillRect.right + gap
         params.y = (pillRect.centerY - height / 2).coerceIn(geo.insetTop, (geo.height - height).coerceAtLeast(geo.insetTop))
@@ -129,11 +138,13 @@ class OverlayManager(
         if (hud.parent == null) return
         hud.stopTimer()
         if (!animated) {
+            hudParams = null
             remove(hud)
             events?.onHudDismissed()
             return
         }
         hud.animate().alpha(0f).setDuration(Tuning.HUD_EXIT_MS.toLong()).withEndAction {
+            hudParams = null
             remove(hud)
             events?.onHudDismissed()
         }.start()
@@ -143,7 +154,27 @@ class OverlayManager(
         if (hud.parent == null) return
         hud.animate().cancel()
         hud.stopTimer()
+        hudParams = null
         remove(hud)
+    }
+
+    /** Mirrors an important tooltip message into the HUD status line while it is open. */
+    fun setHudStatus(message: String?) {
+        if (!isHudShowing) return
+        hud.setStatus(message)
+        val params = hudParams ?: return
+        hud.measure(
+            View.MeasureSpec.makeMeasureSpec(params.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        params.height = hud.measuredHeight.coerceAtLeast(service.dp(44))
+        val geo = geometry()
+        params.y = params.y.coerceIn(geo.insetTop, (geo.height - params.height).coerceAtLeast(geo.insetTop))
+        try {
+            wm.updateViewLayout(hud, params)
+        } catch (_: IllegalArgumentException) {
+            // The HUD was removed while the status was being applied.
+        }
     }
 
     fun showTooltip(message: String, onClick: (() -> Unit)? = null) {
@@ -231,11 +262,11 @@ class OverlayManager(
 
     override fun onTap() = events?.onPillTap() ?: Unit
 
-    override fun onDoubleTap() = events?.onPillDoubleTap() ?: Unit
-
     override fun onOutside() = events?.onPillOutside() ?: Unit
 
-    override fun onLongPress() = events?.onPillLongPress() ?: Unit
+    override fun onDoubleTap() = events?.onPillDoubleTap() ?: Unit
+
+    override fun onHold(held: Boolean) = events?.onPillHold(held) ?: Unit
 
     override fun onDocked(side: PillSide, yFraction: Float) {
         events?.onPillDocked(side, yFraction)
@@ -261,6 +292,10 @@ class OverlayManager(
 
     override fun onOpenApp() {
         events?.onOpenApp()
+    }
+
+    override fun onOpenLanguages() {
+        events?.onOpenLanguages()
     }
 
     override fun onDismiss() {

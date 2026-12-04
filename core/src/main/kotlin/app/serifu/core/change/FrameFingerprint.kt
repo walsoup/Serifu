@@ -36,7 +36,48 @@ data class FrameFingerprint(
         return sum.toFloat() / count
     }
 
-    fun isSamePage(other: FrameFingerprint): Boolean = distance(other) < Tuning.SAME_PAGE_MAD
+    fun isSamePage(other: FrameFingerprint): Boolean {
+        if (cols != other.cols || rows != other.rows) return false
+        var sum = 0L
+        var count = 0
+        var changedCells = 0
+        for (row in 0 until rows) {
+            if (row < topMaskRows || row >= rows - bottomMaskRows) continue
+            if (row < other.topMaskRows || row >= rows - other.bottomMaskRows) continue
+            for (col in 0 until cols) {
+                val a = cells[row * cols + col].toInt() and 0xFF
+                val b = other.cells[row * cols + col].toInt() and 0xFF
+                val diff = kotlin.math.abs(a - b)
+                sum += diff
+                if (diff >= Tuning.SAME_PAGE_CELL_DIFF_THRESHOLD) changedCells++
+                count++
+            }
+        }
+        if (count == 0) return false
+        val mad = sum.toFloat() / count
+        return mad < Tuning.SAME_PAGE_MAD && changedCells <= Tuning.SAME_PAGE_MAX_CHANGED_CELLS
+    }
+
+    // Data-class equality would compare the cell array by identity.
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is FrameFingerprint) return false
+        return cols == other.cols && rows == other.rows &&
+            topMaskRows == other.topMaskRows && bottomMaskRows == other.bottomMaskRows &&
+            frameWidth == other.frameWidth && frameHeight == other.frameHeight &&
+            cells.contentEquals(other.cells)
+    }
+
+    override fun hashCode(): Int {
+        var result = cells.contentHashCode()
+        result = 31 * result + cols
+        result = 31 * result + rows
+        result = 31 * result + topMaskRows
+        result = 31 * result + bottomMaskRows
+        result = 31 * result + frameWidth
+        result = 31 * result + frameHeight
+        return result
+    }
 
     companion object {
         fun of(

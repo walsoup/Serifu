@@ -2,7 +2,7 @@ name: Screenshots
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/ui-rebuild]
   pull_request:
   workflow_dispatch:
 
@@ -34,6 +34,16 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | sdkmanager --licenses >/dev/null || true
 
+      - name: Core unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:test --no-daemon --stacktrace
+
+      - name: App unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest -Pserifu.skipNative=true --no-daemon --stacktrace
+
       - name: Render screens
         run: |
           chmod +x gradlew
@@ -51,6 +61,7 @@ jobs:
           if-no-files-found: warn
           path: |
             app/build/outputs/screenshots/
+            app/build/outputs/motion/
             app/build/reports/tests/
             app/build/test-results/
 

@@ -10,17 +10,16 @@ import app.serifu.core.geometry.IntRect
 import app.serifu.core.image.LumaImage
 import app.serifu.core.model.SourceLanguage
 import app.serifu.core.vision.OcrLine
-import app.serifu.core.vision.Orientation
-import app.serifu.core.vision.charSizeOf
-import app.serifu.core.vision.orientationOf
-import kotlin.math.min
+import app.serifu.core.vision.VerticalRetileMath
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * Vertical re-tiling quality pass (plan.md 10.4.1): ML Kit's vertical
- * Japanese recognition is the weakest link. Low-confidence vertical columns
- * are split into glyph cells, laid out as horizontal strips, and re-OCR'd in
- * a single mosaic call. The better reading wins.
+ * Japanese/Chinese recognition is the weakest link. Low-confidence or
+ * count-mismatched vertical columns are split into glyph cells, laid out
+ * as horizontal strips with quiet margins, and re-OCR'd in a single mosaic
+ * call. The better reading wins.
  */
 class VerticalRetiler {
     suspend fun retile(
@@ -29,8 +28,8 @@ class VerticalRetiler {
         source: SourceLanguage,
         ocr: OcrEngine,
     ): List<OcrLine> {
-        if (source == SourceLanguage.KO || lines.isEmpty()) return lines
-        val candidates = lines.filter { needsRetile(it) }
+        if (!VerticalRetileMath.isEligibleLanguage(source) || lines.isEmpty()) return lines
+        val candidates = lines.filter { VerticalRetileMath.needsRetile(it) }
         if (candidates.isEmpty()) return lines
         val strips = ArrayList<PlacedStrip>()
         try {
@@ -42,15 +41,15 @@ class VerticalRetiler {
             val mosaic = buildMosaic(strips)
             try {
                 val reOcred = ocr.recognize(mosaic.bitmap, source)
-                val improved = assignToStrips(reOcred, strips, mosaic.tops, source)
+                val improved = assignToStrips(reOcred, strips, mosaic.tops)
                 if (improved.all { it == null }) return lines
                 val byCandidate = strips.zip(improved).toMap()
                 return lines.map { line ->
-                    val strip = strips.firstOrNull { it.candidate == line }
+                    // Identity: two structurally equal lines must not share a strip.
+                    val strip = strips.firstOrNull { it.candidate === line }
                     val scored = strip?.let { byCandidate[it] }
                     if (scored != null &&
-                        scored.text.isNotBlank() &&
-                        scored.confidence >= line.confidence + Tuning.VERTICAL_RETILE_CONFIDENCE_GAIN
+                        VerticalRetileMath.shouldAccept(line, scored.text, scored.confidence)
                     ) {
                         line.copy(
                             text = scored.text,
@@ -71,17 +70,6 @@ class VerticalRetiler {
         }
     }
 
-    private fun needsRetile(line: OcrLine): Boolean {
-        if (orientationOf(line) != Orientation.VERTICAL) return false
-        if (line.confidence < Tuning.VERTICAL_RETILE_CONFIDENCE) return true
-        val charSize = charSizeOf(line, Orientation.VERTICAL)
-        if (charSize <= 0f) return false
-        val expected = line.box.height / charSize
-        val actual = line.text.codePointCount(0, line.text.length).toFloat()
-        if (expected <= 0f) return false
-        return kotlin.math.abs(expected - actual) / expected > Tuning.VERTICAL_RETILE_COUNT_MISMATCH
-    }
-
     private data class PlacedStrip(
         val candidate: OcrLine,
         val bitmap: Bitmap,
@@ -93,33 +81,48 @@ class VerticalRetiler {
     private data class Mosaic(val bitmap: Bitmap, val tops: List<Int>)
 
     private fun buildStrip(line: OcrLine, bitmap: Bitmap, full: LumaImage): PlacedStrip? {
-        val charSize = charSizeOf(line, Orientation.VERTICAL)
+        val charSize = VerticalRetileMath.verticalCharSize(line.box)
         if (charSize <= 0f) return null
         val box = line.box.intersect(IntRect(0, 0, bitmap.width, bitmap.height))
         if (box.isEmpty || box.width <= 0 || box.height <= 0) return null
-        val bg = backgroundLevel(full, box)
-        val cells = projectionCells(full, box, charSize) ?: fixedCells(box, charSize)
+        val bg = VerticalRetileMath.backgroundLevel(full, box)
+        val cells = VerticalRetileMath.projectionCells(full, box, charSize, bg)
+            ?: VerticalRetileMath.fixedCells(box, charSize)
         if (cells.size < 2) return null
-        val spacing = (Tuning.VERTICAL_RETILE_CELL_SPACING * charSize).roundToInt().coerceAtLeast(1)
-        val stripH = cells.maxOf { it.height }.coerceAtLeast(1)
-        val stripW = cells.sumOf { it.width } + spacing * (cells.size - 1)
+        val rawMaxH = cells.maxOf { it.height }.coerceAtLeast(1)
+        val upscale = if (rawMaxH < Tuning.VERTICAL_RETILE_MIN_STRIP_HEIGHT_PX) {
+            (Tuning.VERTICAL_RETILE_MIN_STRIP_HEIGHT_PX.toFloat() / rawMaxH).coerceAtMost(2f)
+        } else {
+            1f
+        }
+        val spacing = (Tuning.VERTICAL_RETILE_CELL_SPACING * charSize * upscale).roundToInt().coerceAtLeast(2)
+        val pad = (charSize * Tuning.VERTICAL_RETILE_STRIP_PAD_FACTOR * upscale).roundToInt().coerceAtLeast(8)
+        val contentH = (rawMaxH * upscale).roundToInt().coerceAtLeast(1)
+        val contentW = cells.sumOf { (it.width * upscale).roundToInt().coerceAtLeast(1) } +
+            spacing * (cells.size - 1)
+        val stripW = contentW + pad * 2
+        val stripH = contentH + pad * 2
         if (stripW <= 0 || stripH <= 0 || stripW > 4096 || stripH > 4096) return null
         val strip = Bitmap.createBitmap(stripW, stripH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(strip)
         canvas.drawColor(grey(bg))
-        var x = 0
+        val paint = if (upscale > 1f) Paint(Paint.FILTER_BITMAP_FLAG) else null
+        var x = pad
         for (cell in cells) {
             val src = Rect(cell.left, cell.top, cell.right, cell.bottom)
-            val top = (stripH - cell.height) / 2
-            val dst = Rect(x, top, x + cell.width, top + cell.height)
-            canvas.drawBitmap(bitmap, src, dst, null)
-            x += cell.width + spacing
+            val dstW = (cell.width * upscale).roundToInt().coerceAtLeast(1)
+            val dstH = (cell.height * upscale).roundToInt().coerceAtLeast(1)
+            val top = pad + (contentH - dstH) / 2
+            val dst = Rect(x, top, x + dstW, top + dstH)
+            canvas.drawBitmap(bitmap, src, dst, paint)
+            x += dstW + spacing
         }
         return PlacedStrip(line, strip, bg)
     }
 
     private fun buildMosaic(strips: List<PlacedStrip>): Mosaic {
-        val gap = 24
+        val maxH = strips.maxOf { it.bitmap.height }.coerceAtLeast(1)
+        val gap = max(32, maxH / 2)
         val width = strips.maxOf { it.bitmap.width }.coerceAtLeast(1)
         val tops = ArrayList<Int>(strips.size)
         var height = 0
@@ -145,7 +148,6 @@ class VerticalRetiler {
         reOcred: List<OcrLine>,
         strips: List<PlacedStrip>,
         tops: List<Int>,
-        source: SourceLanguage,
     ): List<Scored?> {
         val perStrip = List(strips.size) { mutableListOf<OcrLine>() }
         for (line in reOcred) {
@@ -158,73 +160,16 @@ class VerticalRetiler {
                 }
             }
         }
-        val separator = if (source == SourceLanguage.KO) " " else ""
         return perStrip.map { group ->
             if (group.isEmpty()) {
                 null
             } else {
                 val ordered = group.sortedBy { it.box.left }
-                val text = ordered.joinToString(separator) { it.text.trim() }
+                val text = ordered.joinToString("") { it.text.trim() }
                 val confidence = ordered.map { it.confidence }.average().toFloat()
                 Scored(text, confidence)
             }
         }
-    }
-
-    private fun projectionCells(full: LumaImage, box: IntRect, charSize: Float): List<IntRect>? {
-        val w = box.width
-        val h = box.height
-        if (w <= 0 || h <= 0) return null
-        val cells = ArrayList<IntRect>()
-        var runTop = -1
-        for (relY in 0 until h) {
-            val y = box.top + relY
-            var dark = 0
-            if (y in 0 until full.height) {
-                for (relX in 0 until w) {
-                    val x = box.left + relX
-                    if (x !in 0 until full.width) continue
-                    if (full[x, y] < 128) dark++
-                }
-            }
-            val gap = dark.toFloat() / w.toFloat() < Tuning.VERTICAL_RETILE_GAP_FRACTION
-            if (!gap) {
-                if (runTop < 0) runTop = relY
-            } else if (runTop >= 0) {
-                cells.add(IntRect(box.left, box.top + runTop, box.right, box.top + relY))
-                runTop = -1
-            }
-        }
-        if (runTop >= 0) cells.add(IntRect(box.left, box.top + runTop, box.right, box.bottom))
-        val minH = (charSize * 0.3f).roundToInt().coerceAtLeast(1)
-        val kept = cells.filter { it.height >= minH }
-        return if (kept.size >= 2) kept else null
-    }
-
-    private fun fixedCells(box: IntRect, charSize: Float): List<IntRect> {
-        val step = charSize.roundToInt().coerceAtLeast(1)
-        val cells = ArrayList<IntRect>()
-        var top = box.top
-        while (top < box.bottom) {
-            val bottom = min(top + step, box.bottom)
-            cells.add(IntRect(box.left, top, box.right, bottom))
-            top = bottom
-        }
-        return cells
-    }
-
-    private fun backgroundLevel(full: LumaImage, box: IntRect): Int {
-        val samples = ArrayList<Int>(128)
-        for (y in box.top until box.bottom step 2) {
-            if (y !in 0 until full.height) continue
-            for (x in box.left until box.right step 2) {
-                if (x !in 0 until full.width) continue
-                samples.add(full[x, y])
-            }
-        }
-        if (samples.isEmpty()) return 255
-        samples.sort()
-        return samples[((samples.size - 1) * 0.7f).toInt().coerceIn(0, samples.size - 1)]
     }
 
     private fun grey(luma: Int): Int {

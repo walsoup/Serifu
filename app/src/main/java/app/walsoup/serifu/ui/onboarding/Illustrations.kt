@@ -7,12 +7,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import app.walsoup.serifu.overlay.InkPaper
 import app.walsoup.serifu.ui.design.Serifu
 
 /**
@@ -25,7 +28,7 @@ fun WelcomeIllustration(modifier: Modifier = Modifier) {
     val c = Serifu.colors
     Canvas(modifier) {
         val ink = c.text
-        val paper = c.surface
+        val paper = c.bg
         val stroke = Stroke(width = 1.5.dp.toPx())
 
         fun panel(left: Float, top: Float, w: Float, h: Float) {
@@ -104,65 +107,131 @@ fun LanguageSeals(modifier: Modifier = Modifier) {
 }
 
 /**
- * 14.8.3 Restricted Settings:
- * Simplified device diagram showing the 3-dots menu and the highlighted row.
+ * App info with the overflow mark in the header and the restricted-settings
+ * row below it, so the lowest dot never sits on the red stroke.
  */
 @Composable
-fun RestrictedIllustration(modifier: Modifier = Modifier) {
+fun RestrictedIllustration(modifier: Modifier = Modifier, callout: String) {
     val c = Serifu.colors
     Canvas(modifier) {
         val stroke = Stroke(1.5.dp.toPx())
-        val left = size.width * 0.25f
-        val top = size.height * 0.08f
-        val w = size.width * 0.50f
-        val h = size.height * 0.84f
+        val left = size.width * 0.18f
+        val top = size.height * 0.04f
+        val w = size.width * 0.64f
+        val h = size.height * 0.92f
+        val corner = CornerRadius(8.dp.toPx())
 
-        drawRoundRect(c.surface, Offset(left, top), Size(w, h), CornerRadius(8.dp.toPx()))
-        drawRoundRect(c.text, Offset(left, top), Size(w, h), CornerRadius(8.dp.toPx()), style = stroke)
+        drawRoundRect(c.bg, Offset(left, top), Size(w, h), corner)
+        drawRoundRect(c.text, Offset(left, top), Size(w, h), corner, style = stroke)
 
-        // Highlighted menu row
-        val rowTop = top + h * 0.38f
-        drawRoundRect(c.container, Offset(left + 8.dp.toPx(), rowTop), Size(w - 16.dp.toPx(), 26.dp.toPx()), CornerRadius(4.dp.toPx()))
-        drawRoundRect(c.primary, Offset(left + 8.dp.toPx(), rowTop), Size(w - 16.dp.toPx(), 26.dp.toPx()), CornerRadius(4.dp.toPx()), style = Stroke(1.dp.toPx()))
+        val dotR = 2.2.dp.toPx()
+        val dotX = left + w - 16.dp.toPx()
+        val dotGap = 9.dp.toPx()
+        val firstDot = top + 12.dp.toPx()
+        repeat(3) { index ->
+            drawCircle(c.text, dotR, Offset(dotX, firstDot + dotGap * index))
+        }
+        val dotsBottom = firstDot + dotGap * 2f + dotR
+        val rowGap = 14.dp.toPx()
+        val rowHeight = 32.dp.toPx()
+        val rowLeft = left + 10.dp.toPx()
+        val rowWidth = w - 20.dp.toPx()
+        val maxRowTop = top + h - rowHeight - 12.dp.toPx()
+        val rowTop = (dotsBottom + rowGap).coerceAtMost(maxRowTop).coerceAtLeast(dotsBottom + 8.dp.toPx())
+        val rowCorner = CornerRadius(4.dp.toPx())
 
-        // Three dots menu (top right)
-        drawCircle(c.text, 2.5.dp.toPx(), Offset(left + w - 16.dp.toPx(), top + 16.dp.toPx()))
-        drawCircle(c.text, 2.5.dp.toPx(), Offset(left + w - 16.dp.toPx(), top + 26.dp.toPx()))
-        drawCircle(c.text, 2.5.dp.toPx(), Offset(left + w - 16.dp.toPx(), top + 36.dp.toPx()))
+        drawRoundRect(c.bg, Offset(rowLeft, rowTop), Size(rowWidth, rowHeight), rowCorner)
+        drawRoundRect(
+            c.primary,
+            Offset(rowLeft, rowTop),
+            Size(rowWidth, rowHeight),
+            rowCorner,
+            style = Stroke(1.dp.toPx()),
+        )
+
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = c.text.toArgb()
+            textAlign = android.graphics.Paint.Align.LEFT
+            textSize = 11.dp.toPx()
+        }
+        val maxText = rowWidth - 16.dp.toPx()
+        while (paint.measureText(callout) > maxText && paint.textSize > 8.dp.toPx()) {
+            paint.textSize -= 0.5.dp.toPx()
+        }
+        val baseline = rowTop + rowHeight / 2f - (paint.ascent() + paint.descent()) / 2f
+        drawContext.canvas.nativeCanvas.drawText(callout, rowLeft + 8.dp.toPx(), baseline, paint)
     }
 }
 
-/**
- * 14.8.4 Enable Service Illustration:
- * Phone outline with accessibility toggle switching on and the floating pill attached.
- */
+/** The live pill: an opaque paper disc, vermilion 日, one hairline ring. */
 @Composable
 fun EnableIllustration(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val radius = minOf(size.width, size.height) * 0.42f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val strokePx = 1.dp.toPx()
+        drawCircle(Color(InkPaper.PAPER), radius, center)
+        drawCircle(
+            Color(InkPaper.INK),
+            radius - strokePx / 2f,
+            center,
+            style = Stroke(strokePx),
+        )
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = InkPaper.HANKO
+            textAlign = android.graphics.Paint.Align.CENTER
+            textSize = radius * 0.72f
+            isFakeBoldText = true
+        }
+        val baseline = center.y - (paint.ascent() + paint.descent()) / 2f
+        drawContext.canvas.nativeCanvas.drawText("日", center.x, baseline, paint)
+    }
+}
+
+enum class OnboardingGesture { Tap, Hold, Drag }
+
+/** Inline gesture mark. Hold is a progress arc, not two full circles. */
+@Composable
+fun OnboardingGestureIcon(gesture: OnboardingGesture, modifier: Modifier = Modifier) {
     val c = Serifu.colors
     Canvas(modifier) {
-        val stroke = Stroke(1.5.dp.toPx())
-        val left = size.width * 0.25f
-        val top = size.height * 0.08f
-        val w = size.width * 0.50f
-        val h = size.height * 0.84f
-
-        drawRoundRect(c.surface, Offset(left, top), Size(w, h), CornerRadius(8.dp.toPx()))
-        drawRoundRect(c.text, Offset(left, top), Size(w, h), CornerRadius(8.dp.toPx()), style = stroke)
-
-        // Switch track
-        val switchLeft = left + w * 0.45f
-        val switchTop = top + h * 0.42f
-        drawRoundRect(c.primary, Offset(switchLeft, switchTop), Size(w * 0.38f, 18.dp.toPx()), CornerRadius(9.dp.toPx()))
-
-        // Floating pill on the edge of the device
-        val pillWidth = 14.dp.toPx()
-        val pillHeight = 36.dp.toPx()
-        drawRoundRect(c.text, Offset(left + w - pillWidth * 0.5f, top + h * 0.25f), Size(pillWidth, pillHeight), CornerRadius(7.dp.toPx()))
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+        when (gesture) {
+            OnboardingGesture.Tap -> {
+                drawCircle(c.primary, 3.dp.toPx(), Offset(cx, cy))
+                drawCircle(c.primary, minOf(size.width, size.height) * 0.32f, Offset(cx, cy), style = stroke)
+            }
+            OnboardingGesture.Hold -> {
+                drawCircle(c.primary, 3.5.dp.toPx(), Offset(cx, cy))
+                val radius = minOf(size.width, size.height) * 0.36f
+                drawArc(
+                    color = c.primary,
+                    startAngle = -90f,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    topLeft = Offset(cx - radius, cy - radius),
+                    size = Size(radius * 2f, radius * 2f),
+                    style = stroke,
+                )
+            }
+            OnboardingGesture.Drag -> {
+                val top = cy - size.height * 0.34f
+                val bottom = cy + size.height * 0.34f
+                drawLine(c.primary, Offset(cx, top), Offset(cx, bottom), 2.dp.toPx(), cap = StrokeCap.Round)
+                val head = 4.dp.toPx()
+                drawLine(c.primary, Offset(cx, top), Offset(cx - head, top + head), 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(c.primary, Offset(cx, top), Offset(cx + head, top + head), 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(c.primary, Offset(cx, bottom), Offset(cx - head, bottom - head), 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(c.primary, Offset(cx, bottom), Offset(cx + head, bottom - head), 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+        }
     }
 }
 
 /**
- * 14.8.5 Try It Illustration:
+ * 14.8.6 Try It Illustration:
  * Speech bubble with a stamped checkmark seal.
  */
 @Composable
@@ -180,7 +249,7 @@ fun TryIllustration(modifier: Modifier = Modifier) {
                 ),
             )
         }
-        drawPath(bubble, c.surface)
+        drawPath(bubble, c.bg)
         drawPath(bubble, c.text, style = stroke)
 
         // Hanko check seal

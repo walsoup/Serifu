@@ -12,12 +12,18 @@ import android.widget.TextView
 import app.serifu.core.Tuning
 import app.serifu.core.model.SourceLanguage
 import app.serifu.core.model.TriggerMode
+import app.walsoup.serifu.R
+import app.walsoup.serifu.ui.design.DarkPalette
+import app.walsoup.serifu.ui.design.LightPalette
+import androidx.compose.ui.graphics.toArgb
 import android.view.animation.PathInterpolator
 
 data class HudModel(
     val source: SourceLanguage,
     val mode: TriggerMode,
     val paused: Boolean,
+    val phaseLabel: String? = null,
+    val engineLabel: String? = null,
 )
 
 interface HudHost {
@@ -26,24 +32,69 @@ interface HudHost {
     fun onPauseToggle()
     fun onPeek(held: Boolean)
     fun onOpenApp()
+    fun onOpenLanguages()
     fun onDismiss()
 }
 
+/**
+ * Overlay tokens mirrored from `LightPalette` / `DarkPalette` in
+ * `ui/design/SerifuUi.kt`. Overlay Views are not Compose, so the resolved
+ * values are read from the palette objects rather than ad-hoc literals.
+ */
+private data class HudPalette(
+    val surface: Int,
+    val text: Int,
+    val textSecondary: Int,
+    val hairline: Int,
+    val primary: Int,
+    val onPrimary: Int,
+    val primaryPressed: Int,
+)
+
+private fun pressed(primary: Int): Int = (primary and 0x00FFFFFF) or 0x33000000
+
+private val LightHudPalette = HudPalette(
+    surface = LightPalette.surface.toArgb(),
+    text = LightPalette.text.toArgb(),
+    textSecondary = LightPalette.textSecondary.toArgb(),
+    hairline = LightPalette.hairline.toArgb(),
+    primary = LightPalette.primary.toArgb(),
+    onPrimary = LightPalette.onPrimary.toArgb(),
+    primaryPressed = pressed(LightPalette.primary.toArgb()),
+)
+
+private val DarkHudPalette = HudPalette(
+    surface = DarkPalette.surface.toArgb(),
+    text = DarkPalette.text.toArgb(),
+    textSecondary = DarkPalette.textSecondary.toArgb(),
+    hairline = DarkPalette.hairline.toArgb(),
+    primary = DarkPalette.primary.toArgb(),
+    onPrimary = DarkPalette.onPrimary.toArgb(),
+    primaryPressed = pressed(DarkPalette.primary.toArgb()),
+)
+
+private fun hudPalette(context: Context): HudPalette {
+    val night = (context.resources.configuration.uiMode and
+        android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
+    return if (night) DarkHudPalette else LightHudPalette
+}
+
 class HudView(context: Context) : LinearLayout(context) {
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = InkPaper.PAPER }
+    private var colors = hudPalette(context)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.surface }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = InkPaper.INK
-        strokeWidth = dpF(2f)
+        color = colors.hairline
+        strokeWidth = dpF(1f)
     }
-    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = InkPaper.INK }
     private val panel = RectF()
-    private val shadowRect = RectF()
-    private val corner = dpF(4f)
-    private val shadowPx = dpF(3f)
+    private val corner = dpF(12f)
     private var host: HudHost? = null
     var tailTowardEnd = false
     private val dismissRunnable = Runnable { host?.onDismiss() }
+    private var statusContainer: LinearLayout? = null
+    private var statusText: TextView? = null
 
     init {
         orientation = VERTICAL
@@ -56,8 +107,12 @@ class HudView(context: Context) : LinearLayout(context) {
     }
 
     fun render(model: HudModel) {
+        refreshPalette()
         removeAllViews()
+        statusContainer = null
+        statusText = null
         val gap = dp(8)
+        addView(statusRow(gap, model.phaseLabel))
         val langScroll = android.widget.HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             isHorizontalFadingEdgeEnabled = true
@@ -66,7 +121,7 @@ class HudView(context: Context) : LinearLayout(context) {
         }
         val langRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
-            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(Tuning.HUD_ROW_HEIGHT_DP))
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(48))
             SourceLanguage.entries.forEach { language ->
                 val view = segment(language.nativeName, language == model.source, letterSpace = false, minWidthPx = dp(56)) {
                     host?.onSource(language)
@@ -81,13 +136,13 @@ class HudView(context: Context) : LinearLayout(context) {
         }
         langScroll.addView(langRow)
         addView(langScroll)
-        addView(spacer(gap))
+        addView(divider(gap))
         addView(row(gap).apply {
             addView(segment("AUTO", model.mode == TriggerMode.AUTO, letterSpace = true) { host?.onMode(TriggerMode.AUTO) })
             addView(segment("MANUAL", model.mode == TriggerMode.MANUAL, letterSpace = true) { host?.onMode(TriggerMode.MANUAL) })
             addView(segment("OFF", model.mode == TriggerMode.OFF, letterSpace = true) { host?.onMode(TriggerMode.OFF) })
         })
-        addView(spacer(gap))
+        addView(divider(gap))
         addView(row(gap).apply {
             addView(segment(if (model.paused) "Resume" else "Pause", selected = model.paused, letterSpace = false) {
                 host?.onPauseToggle()
@@ -95,8 +150,48 @@ class HudView(context: Context) : LinearLayout(context) {
             addView(peekSegment())
             addView(segment("Open", selected = false, letterSpace = false) { host?.onOpenApp() })
         })
+        if (model.engineLabel != null) {
+            addView(divider(gap))
+            addView(row(gap).apply {
+                addView(TextView(context).apply {
+                    text = model.engineLabel
+                    gravity = Gravity.CENTER_VERTICAL
+                    textSize = 11f
+                    maxLines = 1
+                    setTextColor(colors.textSecondary)
+                    layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+                })
+                addView(
+                    segment(
+                        context.getString(R.string.hud_open_languages),
+                        selected = false,
+                        letterSpace = false,
+                    ) { host?.onOpenLanguages() },
+                )
+            })
+        }
         applyPadding()
         poke()
+    }
+
+    /** Updates the status/error line at the top of the HUD without rebuilding the controls. */
+    fun setStatus(message: String?) {
+        val container = statusContainer ?: return
+        val text = statusText ?: return
+        val has = !message.isNullOrBlank()
+        container.visibility = if (has) VISIBLE else GONE
+        text.visibility = if (has) VISIBLE else GONE
+        text.text = message.orEmpty()
+        if (has) poke()
+    }
+
+    /** The service outlives theme changes, so re-resolve the palette whenever the HUD is rebuilt. */
+    private fun refreshPalette() {
+        val next = hudPalette(context)
+        if (next == colors) return
+        colors = next
+        fill.color = next.surface
+        stroke.color = next.hairline
     }
 
     fun poke() {
@@ -109,11 +204,19 @@ class HudView(context: Context) : LinearLayout(context) {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-            host?.onDismiss()
-            return true
+        when (event.actionMasked) {
+            MotionEvent.ACTION_OUTSIDE -> {
+                host?.onDismiss()
+                return true
+            }
+            // Stay open for as long as a finger is down, dragging, or holding Peek.
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_POINTER_DOWN,
+            MotionEvent.ACTION_POINTER_UP -> stopTimer()
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> poke()
         }
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) poke()
         return super.dispatchTouchEvent(event)
     }
 
@@ -123,38 +226,65 @@ class HudView(context: Context) : LinearLayout(context) {
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        val inset = stroke.strokeWidth / 2f
-        if (tailTowardEnd) {
-            shadowRect.set(0f, shadowPx, width - shadowPx, height.toFloat())
-            panel.set(shadowPx + inset, inset, width - inset, height - shadowPx - inset)
-        } else {
-            shadowRect.set(shadowPx, shadowPx, width.toFloat(), height.toFloat())
-            panel.set(inset, inset, width - shadowPx - inset, height - shadowPx - inset)
-        }
-        canvas.drawRoundRect(shadowRect, corner, corner, shadow)
+        panel.set(0f, 0f, width.toFloat(), height.toFloat())
         canvas.drawRoundRect(panel, corner, corner, fill)
+        val inset = stroke.strokeWidth / 2f
+        panel.inset(inset, inset)
         canvas.drawRoundRect(panel, corner, corner, stroke)
         super.dispatchDraw(canvas)
     }
 
     private fun applyPadding() {
-        val pad = dp(12)
-        val shadow = dp(3)
-        val start = if (tailTowardEnd) shadow + pad else pad
-        val end = if (tailTowardEnd) pad else shadow + pad
-        setPadding(start, pad, end, shadow + pad)
+        val pad = dp(16)
+        setPadding(pad, pad, pad, pad)
     }
 
     private fun row(gap: Int): LinearLayout = LinearLayout(context).apply {
         orientation = HORIZONTAL
         showDividers = SHOW_DIVIDER_MIDDLE
         dividerPadding = 0
-        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(Tuning.HUD_ROW_HEIGHT_DP))
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(48))
         this.tag = gap
+    }
+
+    private fun divider(gap: Int): LinearLayout = LinearLayout(context).apply {
+        orientation = VERTICAL
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        addView(spacer(gap))
+        addView(View(context).apply {
+            setBackgroundColor(colors.hairline)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(1))
+        })
+        addView(spacer(gap))
     }
 
     private fun spacer(gap: Int): View = View(context).apply {
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, gap)
+    }
+
+    private fun statusRow(gap: Int, label: String?): LinearLayout {
+        val container = LinearLayout(context).apply {
+            orientation = VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        val text = statusLabel(label.orEmpty())
+        container.addView(text)
+        container.addView(spacer(gap))
+        val has = !label.isNullOrBlank()
+        container.visibility = if (has) VISIBLE else GONE
+        text.visibility = if (has) VISIBLE else GONE
+        statusContainer = container
+        statusText = text
+        return container
+    }
+
+    private fun statusLabel(value: String): TextView = TextView(context).apply {
+        text = value
+        textSize = 11f
+        maxLines = 3
+        setEllipsize(android.text.TextUtils.TruncateAt.END)
+        setTextColor(colors.text)
+        setPadding(dp(6), dp(6), dp(6), dp(6))
     }
 
     private fun segment(
@@ -169,14 +299,14 @@ class HudView(context: Context) : LinearLayout(context) {
         textSize = if (label.length > 5 && minWidthPx == 0) 10.5f else 11.5f
         maxLines = 1
         setPadding(dp(6), 0, dp(6), 0)
-        setTextColor(if (selected) InkPaper.ON_HANKO else InkPaper.INK)
+        setTextColor(if (selected) colors.onPrimary else colors.text)
         background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = dpF(4f)
+            cornerRadius = dpF(7f)
             if (selected) {
-                setColor(InkPaper.HANKO)
+                setColor(this@HudView.colors.primary)
             } else {
                 setColor(android.graphics.Color.TRANSPARENT)
-                setStroke(dp(1), 0x2216140F)
+                setStroke(dp(1), this@HudView.colors.hairline)
             }
         }
         if (letterSpace) letterSpacing = 0.02f
@@ -190,26 +320,26 @@ class HudView(context: Context) : LinearLayout(context) {
         contentDescription = label
     }
 
+    /** Peek is hold-only, so the segment names the gesture instead of leaving it to discover. */
     private fun peekSegment(): TextView = TextView(context).apply {
-        text = "Peek"
+        text = context.getString(R.string.hud_peek)
         gravity = Gravity.CENTER
-        textSize = 11.5f
+        textSize = 10.5f
         maxLines = 1
         setPadding(dp(6), 0, dp(6), 0)
-        setTextColor(InkPaper.INK)
-        contentDescription = "Peek original"
+        setTextColor(colors.text)
+        contentDescription = context.getString(R.string.hud_peek_description)
         background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = dpF(4f)
+            cornerRadius = dpF(7f)
             setColor(android.graphics.Color.TRANSPARENT)
-            setStroke(dp(1), 0x2216140F)
+            setStroke(dp(1), this@HudView.colors.hairline)
         }
         layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4) }
         setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    (v.background as? android.graphics.drawable.GradientDrawable)?.setColor(0x1816140F)
+                    (v.background as? android.graphics.drawable.GradientDrawable)?.setColor(colors.primaryPressed)
                     host?.onPeek(true)
-                    poke()
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {

@@ -2,6 +2,7 @@ package app.walsoup.serifu.screenshots
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,16 +10,27 @@ import android.graphics.Paint
 import android.os.Looper
 import android.view.ViewGroup
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import app.serifu.core.Tuning
 import app.serifu.core.model.LetteringFont
 import app.serifu.core.model.OnDeviceEngine
 import app.serifu.core.model.QualityMode
@@ -90,8 +102,8 @@ class ScreenScreenshotTest {
         LanguageModelManager.probeDownloaded = { setOf(japanese, english) }
         LanguageModelManager.fetchPack = { _, _ -> error("screenshot tests must not download models") }
         val app = ApplicationProvider.getApplicationContext<SerifuApp>()
-        // Sideloaded from the shell installer, so the restricted-settings step is the
-        // production branch. Robolectric otherwise throws from getInstallSourceInfo.
+        // Sideloaded from the shell installer. Restricted settings is a sheet on
+        // Android 13–15, so this SDK 36 capture stays on the accessibility step.
         shadowOf(app.packageManager).setInstallSourceInfo(
             app.packageName,
             "com.android.shell",
@@ -191,6 +203,24 @@ class ScreenScreenshotTest {
         val debug = ready.copy(debugOverlay = true)
         return listOf(
             Shot("home", ready) { viewModel -> HomeScreen(viewModel) {} },
+            Shot("home-scrolled", ready) { viewModel ->
+                HomeScreen(viewModel, scrollState = remember { ScrollState(Int.MAX_VALUE) }) {}
+            },
+            Shot("home-large-font", ready) { viewModel ->
+                val base = LocalConfiguration.current
+                val density = LocalDensity.current
+                CompositionLocalProvider(
+                    LocalConfiguration provides Configuration(base).apply {
+                        screenWidthDp = 360
+                        fontScale = 1.3f
+                    },
+                    LocalDensity provides Density(density.density, fontScale = 1.3f),
+                ) {
+                    Box(Modifier.width(360.dp).fillMaxHeight()) {
+                        HomeScreen(viewModel) {}
+                    }
+                }
+            },
             Shot("onboarding-1", onboarding) { viewModel ->
                 OnboardingScreen(step = 1, viewModel = viewModel, onStep = {}, onBack = {}, onHome = {})
             },
@@ -200,19 +230,68 @@ class ScreenScreenshotTest {
             Shot("onboarding-3", onboarding) { viewModel ->
                 OnboardingScreen(step = 3, viewModel = viewModel, onStep = {}, onBack = {}, onHome = {})
             },
-            Shot("onboarding-4", onboarding) { viewModel ->
+            Shot("onboarding-4", tryIt) { viewModel ->
                 OnboardingScreen(step = 4, viewModel = viewModel, onStep = {}, onBack = {}, onHome = {})
             },
-            Shot("onboarding-5", tryIt) { viewModel ->
-                OnboardingScreen(step = 5, viewModel = viewModel, onStep = {}, onBack = {}, onHome = {})
+            Shot("onboarding-4-small", onboarding) { viewModel ->
+                val base = LocalConfiguration.current
+                val density = LocalDensity.current
+                CompositionLocalProvider(
+                    LocalConfiguration provides Configuration(base).apply {
+                        screenWidthDp = 360
+                        fontScale = 1.3f
+                    },
+                    LocalDensity provides Density(density.density, fontScale = 1.3f),
+                ) {
+                    Box(Modifier.width(360.dp).fillMaxHeight()) {
+                        OnboardingScreen(
+                            step = 3,
+                            viewModel = viewModel,
+                            onStep = {},
+                            onBack = {},
+                            onHome = {},
+                            scrollState = remember { ScrollState(Int.MAX_VALUE) },
+                        )
+                    }
+                }
+            },
+            Shot("onboarding-5", onboarding) { viewModel ->
+                OnboardingScreen(step = 4, viewModel = viewModel, onStep = {}, onBack = {}, onHome = {})
             },
             Shot("languages", ready) { viewModel ->
+                LanguagesScreen(viewModel = viewModel, onBack = {}, onOpenEngine = {})
+            },
+            Shot("languages-bergamot", ready.copy(onDeviceEngine = OnDeviceEngine.BERGAMOT)) { viewModel ->
                 LanguagesScreen(viewModel = viewModel, onBack = {}, onOpenEngine = {})
             },
             Shot("readers", ready) { viewModel -> ReadersScreen(viewModel) {} },
             Shot("lettering", ready) { viewModel -> LetteringScreen(viewModel) {} },
             Shot("behaviour", ready) { viewModel -> BehaviourScreen(viewModel) {} },
+            Shot("behaviour-delay-long", ready.copy(settleDelayMs = Tuning.SETTLE_DELAY_MAX_MS)) { viewModel ->
+                val base = LocalConfiguration.current
+                val density = LocalDensity.current
+                CompositionLocalProvider(
+                    LocalConfiguration provides Configuration(base).apply {
+                        screenWidthDp = 360
+                        fontScale = 1.3f
+                    },
+                    LocalDensity provides Density(density.density, fontScale = 1.3f),
+                ) {
+                    Box(Modifier.width(360.dp).fillMaxHeight()) {
+                        BehaviourScreen(viewModel = viewModel, onBack = {})
+                    }
+                }
+            },
             Shot("engine", ready) { viewModel ->
+                EngineScreen(viewModel = viewModel, onBack = {}, onOpenLanguages = {})
+            },
+            Shot("engine-api", ready.copy(quality = QualityMode.BEST_ONLY)) { viewModel ->
+                EngineScreen(viewModel = viewModel, onBack = {}, onOpenLanguages = {})
+            },
+            Shot("engine-api-custom", ready.copy(quality = QualityMode.BEST_ONLY, aiEndpoint = "https://translate.example.com/v1/chat/completions", aiApiKey = "sk-demo-key")) { viewModel ->
+                EngineScreen(viewModel = viewModel, onBack = {}, onOpenLanguages = {})
+            },
+            Shot("engine-api-gemini", ready.copy(quality = QualityMode.BEST_ONLY, aiEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", aiApiKey = "demo-key")) { viewModel ->
                 EngineScreen(viewModel = viewModel, onBack = {}, onOpenLanguages = {})
             },
             Shot("debug", debug) { viewModel -> DebugScreen(viewModel) {} },

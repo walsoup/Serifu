@@ -8,7 +8,6 @@ data class SpeechBubbleCluster(
     val id: Int,
     val kind: BubbleKind,
     val sourceText: String,
-    val cacheKey: String,
     val orientation: Orientation,
     val unionRect: IntRect,
     val patchRect: IntRect,
@@ -19,4 +18,10 @@ data class SpeechBubbleCluster(
     val charSizePx: Float,
     val angleDeg: Float,
     val members: List<OcrLine>,
+    /** Local background luma standard deviation (0–1) around the text union. */
+    val ringStddev: Float = 0f,
+    /** Full source glyph coverage box (includes attached dropped furigana). */
+    val coverRect: IntRect = unionRect,
+    /** 2D harmonic-reconstructed background patch for borderless / FREE_TEXT over gradients or tone. */
+    val backgroundPatch: BackgroundPatch? = null,
 )

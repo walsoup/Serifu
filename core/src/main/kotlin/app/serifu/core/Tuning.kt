@@ -22,6 +22,7 @@ object Tuning {
     const val FRAME_COMMIT_TIMEOUT_MS = 48L
     const val SELF_DETECT_LATIN_LINES = 2
     const val SELF_DETECT_PREFIX_CHARS = 12
+    const val SELF_DETECT_MIN_MATCH_CHARS = 4
 
     const val SECURE_BLACK_MEAN_MAX = 6f
     const val SECURE_BLACK_STDDEV_MAX = 3f
@@ -29,18 +30,30 @@ object Tuning {
     const val FINGERPRINT_COLS = 32
     const val FINGERPRINT_ROWS = 56
     const val SAME_PAGE_MAD = 2.0f
+    /** Localized cell luma delta that indicates moved/changed content on sparse pages. */
+    const val SAME_PAGE_CELL_DIFF_THRESHOLD = 16
+    /** Max unmasked cells allowed to exceed [SAME_PAGE_CELL_DIFF_THRESHOLD] for a cache hit. */
+    const val SAME_PAGE_MAX_CHANGED_CELLS = 8
     const val STATUS_BAR_MASK_FRACTION = 0.04f
     const val NAV_BAR_MASK_FRACTION = 0.05f
     const val PAGE_CACHE_SIZE = 12
     const val SCROLL_REUSE_WINDOW_MS = 10_000L
     const val SCROLL_COARSE_FRACTION = 0.6f
     const val SCROLL_FINE_RADIUS_ROWS = 8
-    const val SCROLL_FINE_SCALE = 4
+    const val LUMA_PYRAMID_QUARTER = 4
+    const val LUMA_PYRAMID_TINY = 16
+    // Coarse (1/16) rows per fine (1/4) row. Derived, not coincidentally 4.
+    const val SCROLL_FINE_SCALE = LUMA_PYRAMID_TINY / LUMA_PYRAMID_QUARTER
     const val SCROLL_ACCEPT_MAD = 3.0f
     const val SCROLL_MIN_OVERLAP_FRACTION = 0.5f
+    /** Minimum mean absolute deviation from overlap mean luma to trust a scroll offset. */
+    const val SCROLL_MIN_TEXTURE_MAD = 4.0f
+    /** Far-away coarse offsets must be at least this much worse than the best offset. */
+    const val SCROLL_DISTINCT_RATIO = 1.5f
+    const val SCROLL_DISTINCT_DELTA = 2.0f
+    const val SCROLL_DISTINCT_MIN_SEP_ROWS = 4
     const val SCROLL_DX_SEARCH_COLS = 4
     const val SHIFT_PREVIEW_ONSCREEN_FRACTION = 0.85f
-    const val SHIFT_MATCH_CENTER_REF_UNITS = 16f
 
     const val OCR_LONG_SIDE_MAX_PX = 2400
     const val LINE_MIN_SIZE_REF_UNITS = 10f
@@ -51,8 +64,13 @@ object Tuning {
     const val VERTICAL_RETILE_COUNT_MISMATCH = 0.4f
     const val VERTICAL_RETILE_GAP_FRACTION = 0.02f
     const val VERTICAL_RETILE_CELL_SPACING = 0.25f
-    const val VERTICAL_RETILE_ROW_GAP = 0.5f
     const val VERTICAL_RETILE_CONFIDENCE_GAIN = 0.1f
+    /** Minimum luma contrast from background to count a pixel as glyph ink during retiling. */
+    const val VERTICAL_RETILE_INK_DELTA = 64
+    /** Quiet margin around retiled strips so ML Kit does not clip edge glyphs. */
+    const val VERTICAL_RETILE_STRIP_PAD_FACTOR = 0.35f
+    /** Upscale small vertical strips to at least this height before re-OCR. */
+    const val VERTICAL_RETILE_MIN_STRIP_HEIGHT_PX = 48
 
     const val SIZE_COMPAT_RATIO = 1.8f
     const val VERTICAL_GAP_X_FACTOR = 1.85f
@@ -71,6 +89,13 @@ object Tuning {
     const val INK_WALL_RAY_HITS_REQUIRED = 2
     const val SAMPLE_RING_PX = 3
     const val PILL_MASK_RING_PX = 4
+    const val PILL_OVERLAP_DROP_FRACTION = 0.50f
+    /** Full-res luma contrast delta for reinforcing 1–2 px bubble walls at quarter scale. */
+    const val WALL_FULL_RES_DELTA = 0.30f
+    /** Minimum contrasting pixels in a 4x4 block to block quarter-scale flood-fill. */
+    const val WALL_FULL_RES_MIN_PIXELS = 2
+    /** Max per-channel RGB delta from modal interior before blocking flood on tinted bubbles. */
+    const val WALL_CHROMA_MAX_DELTA = 44
 
     const val FURIGANA_SIZE_RATIO = 0.6f
     const val FURIGANA_GAP_FACTOR = 0.6f
@@ -91,13 +116,23 @@ object Tuning {
     const val TAIL_WIDTH_RATIO = 0.72f
     /** Pull the clean in from the detected wall so the balloon outline survives. */
     const val CLEAN_WALL_INSET_PX = 1.25f
+    /** Extra inset for rectangular caption boxes so their ruled frame stays crisp. */
+    const val CAPTION_BORDER_INSET_PX = 2.0f
     /** How far the clean may reach past the mask to cover antialiased glyph edges. */
     const val CLEAN_COVER_PAD_PX = 3
     /** Same-colour stroke, in frame pixels, that hides the quarter-scale stair. */
     const val CLEAN_FEATHER_PX = 2f
+    /** Density-scaled feather width for organic bubble cleans. */
+    const val CLEAN_FEATHER_DP = 1.2f
     const val PATCH_PAD_DP = 4f
-    const val LUMA_PYRAMID_QUARTER = 4
-    const val LUMA_PYRAMID_TINY = 16
+    /** Below this ring stddev, FREE_TEXT sits on clean paper/solid tone rather than busy art. */
+    const val FREE_TEXT_UNIFORM_STDDEV_MAX = 0.10f
+    /** Soft concentric feather halo width around FREE_TEXT patches. */
+    const val FREE_TEXT_FEATHER_DP = 7f
+    /** Subtle contrast halo stroke around FREE_TEXT over textured art. */
+    const val FREE_TEXT_HALO_STROKE_DP = 1.6f
+    /** Reference short-side dp for resolution-independent book baking density. */
+    const val BOOK_REFERENCE_SHORT_DP = 360f
 
     const val FILL_SAMPLE_COUNT = 64
     const val RING_SAMPLE_COUNT = 48
@@ -139,7 +174,13 @@ object Tuning {
      * Four seconds returns the source line, which then looks like a translation.
      */
     const val MLKIT_TRANSLATE_COLD_TIMEOUT_MS = 90_000L
+    /** Page-level cap across sequential cold-budget bubbles (first-run model load). */
+    const val MLKIT_PAGE_COLD_TIMEOUT_MS = 120_000L
     const val AI_REMOTE_TIMEOUT_MS = 30_000L
+    const val PROMPT_MAX_BUBBLES_PER_REQUEST = 20
+    const val PROMPT_MAX_SRC_CHARS = 400
+    const val LLM_RESPONSE_MAX_CHARS = 262_144
+    const val LLM_TRANSLATION_LENGTH_FACTOR = 4
 
     /** Bergamot decode config. Beam 1 + int8 keeps page latency low. */
     const val BERGAMOT_BEAM_SIZE = 1
@@ -149,6 +190,8 @@ object Tuning {
     const val BERGAMOT_MAX_LENGTH_FACTOR = 2.0
     const val BERGAMOT_GEMM_PRECISION = "int8shiftAlphaAll"
     const val BERGAMOT_CATALOG_CACHE_MS = 6 * 60 * 60 * 1000L
+    /** Small JSON: a stuck socket must not outlive cancellation by minutes. */
+    const val BERGAMOT_CATALOG_TIMEOUT_MS = 30_000L
     const val BERGAMOT_DOWNLOAD_TIMEOUT_MS = 120_000L
     const val BERGAMOT_TRANSLATE_TIMEOUT_MS = 30_000L
     const val BERGAMOT_LOAD_TIMEOUT_MS = 90_000L
@@ -170,6 +213,8 @@ object Tuning {
     const val OVERFLOW_WIDTH_FRACTION = 0.20f
     const val OVERFLOW_HEIGHT_FRACTION = 0.30f
     const val ABSOLUTE_MIN_FONT_SP = 8
+    const val EMERGENCY_MIN_FONT_SP = 6
+    const val COLLISION_MIN_GAP_DP = 6f
     const val LETTER_SPACING_CAPS = 0.035f
     const val LETTER_SPACING_DIALOGUE = 0.012f
     const val LETTER_SPACING_SHOUT = 0.06f
@@ -186,7 +231,6 @@ object Tuning {
     const val OVERFLOW_GROW_STEP = 1.1f
     const val OVERFLOW_GROW_MAX_STEPS = 24
     const val GLYPH_AREA_FACTOR = 0.5f
-    const val TAG_ALPHA = 0.82f
     const val TAG_CORNER_DP = 6f
     const val TAG_PAD_VERTICAL_DP = 4f
     const val TAG_PAD_HORIZONTAL_DP = 8f
@@ -194,6 +238,9 @@ object Tuning {
     const val SFX_MAX_SP = 14
     const val SFX_ANGLE_CLAMP_DEG = 12f
     const val SFX_OUTLINE_STROKE_DP = 3.5f
+    const val SFX_OUTLINE_FONT_RATIO = 0.24f
+    const val SFX_OUTLINE_MIN_DP = 2.0f
+    const val SFX_OUTLINE_MAX_DP = 5.5f
     const val SHOW_FADE_MS = 90
     const val UPGRADE_CROSSFADE_MS = 150
     const val PEEK_HIDE_MS = 80
@@ -206,12 +253,8 @@ object Tuning {
     const val PILL_IDLE_DELAY_MS = 3_000L
     const val PILL_ALPHA_FADE_MS = 120
     const val PILL_SIZE_DP = 44
-    const val PILL_WIDTH_DP = 44
-    const val PILL_HEIGHT_DP = 44
     const val PILL_OFFSCREEN_DP = 10
-    const val PILL_CORNER_DP = 22
-    const val PILL_SEAL_DP = 44
-    const val PILL_SEAL_CORNER_DP = 22
+    const val PILL_TOUCH_EXTEND_DP = 8
     const val PILL_RING_DP = 2.0f
     const val PILL_RING_INSET_DP = 3
     const val PILL_BREATHE_PERIOD_MS = 2_400
@@ -226,7 +269,8 @@ object Tuning {
     const val PILL_Y_FRACTION_DEFAULT = 0.62f
     const val TOOLTIP_DISMISS_MS = 4_000L
 
-    const val ONBOARDING_STEPS = 5
+    /** Welcome, then Languages, Accessibility, and Reader apps. */
+    const val ONBOARDING_STEPS = 4
 
     fun minScreenshotIntervalMs(sdkInt: Int): Long =
         if (sdkInt >= API_SCREENSHOT_INTERVAL_BREAK) {

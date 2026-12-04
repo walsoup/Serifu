@@ -36,9 +36,9 @@ interface PillHost {
     fun updateLayout(params: WindowManager.LayoutParams)
     fun geometry(): ScreenGeometry
     fun onTap()
-    fun onDoubleTap()
     fun onOutside()
-    fun onLongPress()
+    fun onDoubleTap()
+    fun onHold(held: Boolean)
     fun onDocked(side: PillSide, yFraction: Float)
     fun hapticsEnabled(): Boolean
 }
@@ -46,16 +46,12 @@ interface PillHost {
 class FloatingControlPillView(context: Context) : View(context) {
     private val hairline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = InkPaper.PAPER
-        alpha = (0.35f * 255).roundToInt()
+        color = InkPaper.INK
+        alpha = 255
     }
     private val sealPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.BUTT
-    }
     private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = InkPaper.PAPER
+        color = InkPaper.HANKO
         textAlign = Paint.Align.CENTER
         isFakeBoldText = true
     }
@@ -74,10 +70,6 @@ class FloatingControlPillView(context: Context) : View(context) {
     private var dockedEnd = true
     private var dragging = false
     private var springing = false
-    private var longPressed = false
-    private var downRawX = 0f
-    private var downRawY = 0f
-    private var downTime = 0L
     private var grabDx = 0f
     private var grabDy = 0f
     private var ringAlpha = 1f
@@ -86,18 +78,21 @@ class FloatingControlPillView(context: Context) : View(context) {
     private var spring: SpringAnimation? = null
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
-    private val tapTimeout = ViewConfiguration.getTapTimeout().toLong()
     private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
     private val doubleTapSlop = ViewConfiguration.get(context).scaledDoubleTapSlop
-    private val doubleTapTimeout = 250L
+    private val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
 
-    private var lastTapUpTime = 0L
-    private var lastTapUpX = 0f
-    private var lastTapUpY = 0f
-    private var isPotentialDoubleTap = false
+    private val classifier = PillGestureClassifier(
+        touchSlop = slop.toFloat(),
+        doubleTapSlop = doubleTapSlop.toFloat(),
+        longPressTimeoutMs = longPressTimeout,
+        doubleTapTimeoutMs = doubleTapTimeout,
+    )
 
     private var currentScale = 1.0f
     private var scaleAnimator: ValueAnimator? = null
+    private var moveToPosted = false
+    private var moveToAttempts = 0
 
     private fun animateScale(target: Float, durationMs: Long, overshoot: Boolean = false) {
         scaleAnimator?.cancel()
@@ -127,20 +122,51 @@ class FloatingControlPillView(context: Context) : View(context) {
     }
 
     private val singleTapRunnable = Runnable {
-        lastTapUpTime = 0L
-        isPotentialDoubleTap = false
-        host?.onTap()
+        dispatchGestureEvents(classifier.onDoubleTapTimeout(SystemClock.uptimeMillis()))
     }
 
     private val longPressRunnable = Runnable {
-        if (!dragging) {
-            longPressed = true
-            isPotentialDoubleTap = false
-            lastTapUpTime = 0L
-            removeCallbacks(singleTapRunnable)
-            haptic(Haptic.LONG_PRESS)
-            host?.onLongPress()
+        dispatchGestureEvents(classifier.onLongPressTimeout(SystemClock.uptimeMillis()))
+    }
+
+    private fun dispatchGestureEvents(events: List<PillGestureEvent>) {
+        for (event in events) {
+            when (event) {
+                PillGestureEvent.Tap -> host?.onTap()
+                // Double-tap is reserved and does nothing; touch-and-hold opens the HUD.
+                PillGestureEvent.DoubleTap -> Unit
+                PillGestureEvent.HoldStart -> {
+                    haptic(Haptic.LONG_PRESS)
+                    host?.onDoubleTap()
+                }
+                PillGestureEvent.HoldEnd -> host?.onHold(false)
+                is PillGestureEvent.DragStart -> {
+                    dragging = true
+                    scaleAnimator?.cancel()
+                    currentScale = 1.0f
+                    removeCallbacks(singleTapRunnable)
+                    removeCallbacks(longPressRunnable)
+                    setLayerType(LAYER_TYPE_SOFTWARE, null)
+                    moveDrag(event.x, event.y)
+                }
+                is PillGestureEvent.Drag -> moveDrag(event.x, event.y)
+                is PillGestureEvent.DragEnd -> {
+                    dragging = false
+                    setLayerType(LAYER_TYPE_NONE, null)
+                    springToNearestEdge()
+                }
+            }
         }
+    }
+
+    private fun moveDrag(rawX: Float, rawY: Float) {
+        val layout = params ?: return
+        val geo = host?.geometry()
+        layout.x = (rawX - grabDx).roundToInt()
+        val proposed = (rawY - grabDy).roundToInt()
+        layout.y = if (geo == null) proposed else proposed.coerceIn(minY(geo), maxY(geo))
+        pushLayout()
+        invalidate()
     }
     private val idleRunnable = Runnable {
         animate().alpha(idleAlpha).setDuration(Tuning.PILL_ALPHA_FADE_MS.toLong()).start()
@@ -175,7 +201,6 @@ class FloatingControlPillView(context: Context) : View(context) {
         isClickable = true
         glyphPaint.textSize = sp(14f)
         hairline.strokeWidth = dpF(1f)
-        ringPaint.strokeWidth = dpF(Tuning.PILL_RING_DP)
         val density = resources.displayMetrics.density
         dash = DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
     }
@@ -202,12 +227,25 @@ class FloatingControlPillView(context: Context) : View(context) {
         val layout = params ?: return
         val geo = host?.geometry() ?: return
         if (width == 0) {
-            post { moveTo(side, yFraction) }
+            // One deferred retry in flight, capped: an undisplayed view must not
+            // flood the queue with re-posts.
+            if (moveToAttempts >= MAX_MOVE_TO_ATTEMPTS || moveToPosted) return
+            moveToPosted = true
+            moveToAttempts++
+            post {
+                moveToPosted = false
+                if (isAttachedToWindow) moveTo(side, yFraction)
+            }
             return
         }
-        dockedEnd = side == PillSide.END
-        layout.x = dockedX(side, geo.width)
-        layout.y = yFor(yFraction, geo)
+        moveToAttempts = 0
+        val end = side == PillSide.END
+        val x = dockedX(side, geo.width)
+        val y = yFor(yFraction, geo)
+        if (dockedEnd == end && layout.x == x && layout.y == y) return
+        dockedEnd = end
+        layout.x = x
+        layout.y = y
         pushLayout()
         invalidate()
     }
@@ -215,7 +253,10 @@ class FloatingControlPillView(context: Context) : View(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val size = dp(Tuning.PILL_SIZE_DP)
         val pad = dp(4)
-        setMeasuredDimension(size + pad * 2, size + pad * 2)
+        // Transparent strip on the screen side: docked, the seal keeps its edge
+        // exposure but the on-screen touch target reaches 48dp and over.
+        val extend = dp(Tuning.PILL_TOUCH_EXTEND_DP)
+        setMeasuredDimension(size + pad * 2 + extend, size + pad * 2)
     }
 
     override fun onAttachedToWindow() {
@@ -225,6 +266,7 @@ class FloatingControlPillView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        dispatchGestureEvents(classifier.onCancel())
         breathe.cancel()
         spinner.cancel()
         scaleAnimator?.cancel()
@@ -239,9 +281,9 @@ class FloatingControlPillView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_OUTSIDE -> {
-                isPotentialDoubleTap = false
-                lastTapUpTime = 0L
+                removeCallbacks(longPressRunnable)
                 removeCallbacks(singleTapRunnable)
+                dispatchGestureEvents(classifier.onCancel())
                 animateScale(1.0f, 120L)
                 host?.onOutside()
                 return true
@@ -250,83 +292,39 @@ class FloatingControlPillView(context: Context) : View(context) {
                 wake()
                 spring?.cancel()
                 springing = false
-                dragging = false
-                longPressed = false
                 animateScale(0.92f, 80L)
-                downRawX = event.rawX
-                downRawY = event.rawY
-                downTime = event.eventTime
                 val layout = params
                 if (layout != null) {
                     grabDx = event.rawX - layout.x
                     grabDy = event.rawY - layout.y
                 }
-                val now = SystemClock.uptimeMillis()
-                if (lastTapUpTime > 0L && (now - lastTapUpTime) < doubleTapTimeout &&
-                    hypot(event.rawX - lastTapUpX, event.rawY - lastTapUpY) < doubleTapSlop
-                ) {
-                    isPotentialDoubleTap = true
-                    removeCallbacks(singleTapRunnable)
-                } else {
-                    isPotentialDoubleTap = false
-                }
+                removeCallbacks(singleTapRunnable)
                 removeCallbacks(longPressRunnable)
+                dispatchGestureEvents(classifier.onDown(event.rawX, event.rawY, event.eventTime))
                 postDelayed(longPressRunnable, longPressTimeout)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val distance = hypot(event.rawX - downRawX, event.rawY - downRawY)
-                if (!dragging && distance > slop) {
-                    dragging = true
-                    scaleAnimator?.cancel()
-                    currentScale = 1.0f
-                    isPotentialDoubleTap = false
-                    lastTapUpTime = 0L
-                    removeCallbacks(singleTapRunnable)
-                    removeCallbacks(longPressRunnable)
-                    setLayerType(LAYER_TYPE_SOFTWARE, null)
-                }
-                if (dragging) {
-                    val layout = params ?: return true
-                    val geo = host?.geometry()
-                    layout.x = (event.rawX - grabDx).roundToInt()
-                    val proposed = (event.rawY - grabDy).roundToInt()
-                    layout.y = if (geo == null) proposed else proposed.coerceIn(minY(geo), maxY(geo))
-                    pushLayout()
-                    invalidate()
-                }
+                dispatchGestureEvents(classifier.onMove(event.rawX, event.rawY))
                 return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPressRunnable)
-                if (dragging) {
-                    dragging = false
-                    isPotentialDoubleTap = false
-                    lastTapUpTime = 0L
-                    removeCallbacks(singleTapRunnable)
-                    setLayerType(LAYER_TYPE_NONE, null)
-                    springToNearestEdge()
-                } else if (!longPressed && event.actionMasked == MotionEvent.ACTION_UP) {
-                    animateScale(1.0f, 150L, overshoot = true)
-                    if (isPotentialDoubleTap) {
-                        isPotentialDoubleTap = false
-                        lastTapUpTime = 0L
-                        removeCallbacks(singleTapRunnable)
-                        haptic(Haptic.CONFIRM)
-                        host?.onDoubleTap()
-                    } else {
-                        lastTapUpTime = SystemClock.uptimeMillis()
-                        lastTapUpX = event.rawX
-                        lastTapUpY = event.rawY
-                        removeCallbacks(singleTapRunnable)
-                        postDelayed(singleTapRunnable, doubleTapTimeout)
-                    }
-                } else {
-                    animateScale(1.0f, 150L, overshoot = true)
-                    isPotentialDoubleTap = false
-                    lastTapUpTime = 0L
-                    removeCallbacks(singleTapRunnable)
+                animateScale(1.0f, 150L, overshoot = true)
+                val events = classifier.onUp(event.rawX, event.rawY, event.eventTime)
+                dispatchGestureEvents(events)
+                if (events.isEmpty()) {
+                    postDelayed(singleTapRunnable, doubleTapTimeout)
                 }
+                wake()
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+                removeCallbacks(singleTapRunnable)
+                animateScale(1.0f, 150L, overshoot = true)
+                dispatchGestureEvents(classifier.onCancel())
                 wake()
                 invalidate()
                 return true
@@ -336,7 +334,9 @@ class FloatingControlPillView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val cx = width / 2f
+        val padF = dpF(4f)
+        val sealHalf = dpF(Tuning.PILL_SIZE_DP / 2f)
+        val cx = if (dockedEnd) width - padF - sealHalf else padF + sealHalf
         val cy = height / 2f
         val radius = dpF(Tuning.PILL_SIZE_DP / 2f)
         sealRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
@@ -352,55 +352,35 @@ class FloatingControlPillView(context: Context) : View(context) {
             canvas.scale(activeScale, activeScale, cx, cy)
         }
 
-        sealPaint.color = if (phase == PillPhase.OFF) InkPaper.SCREENTONE else InkPaper.HANKO
+        sealPaint.color = InkPaper.PAPER
+        sealPaint.alpha = 255
         canvas.drawCircle(cx, cy, radius, sealPaint)
 
-        val inset = hairline.strokeWidth / 2f
-        canvas.drawCircle(cx, cy, radius - inset, hairline)
+        hairline.strokeWidth = dpF(1f)
+        hairline.pathEffect = if (phase == PillPhase.PAUSED) dash else null
+        hairline.color = when (phase) {
+            PillPhase.ERROR -> InkPaper.AMBER
+            PillPhase.PROCESSING -> InkPaper.HANKO
+            else -> InkPaper.INK
+        }
+        hairline.alpha = if (phase == PillPhase.AUTO_READY) {
+            (ringAlpha * 255).roundToInt().coerceIn(0, 255)
+        } else {
+            255
+        }
+        val ringRadius = radius - hairline.strokeWidth / 2f
+        if (phase == PillPhase.PROCESSING) {
+            ringRect.set(cx - ringRadius, cy - ringRadius, cx + ringRadius, cy + ringRadius)
+            canvas.drawArc(ringRect, spin, 90f, false, hairline)
+        } else {
+            canvas.drawCircle(cx, cy, ringRadius, hairline)
+        }
 
-        drawRing(canvas, cx, cy, radius)
-
-        glyphPaint.color = InkPaper.PAPER
+        glyphPaint.color = if (phase == PillPhase.OFF) InkPaper.SCREENTONE else InkPaper.HANKO
         val baseline = cy - (glyphPaint.ascent() + glyphPaint.descent()) / 2f
         canvas.drawText(glyph, cx, baseline, glyphPaint)
 
         if (hasScale) canvas.restore()
-    }
-
-    private fun drawRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
-        val ringRadius = radius - dpF(Tuning.PILL_RING_INSET_DP.toFloat()) - ringPaint.strokeWidth / 2f
-        ringRect.set(cx - ringRadius, cy - ringRadius, cx + ringRadius, cy + ringRadius)
-        ringPaint.pathEffect = null
-        ringPaint.alpha = 255
-        when (phase) {
-            PillPhase.AUTO_READY -> {
-                ringPaint.color = InkPaper.PAPER
-                ringPaint.alpha = (ringAlpha * 255).roundToInt().coerceIn(0, 255)
-                canvas.drawArc(ringRect, 0f, 360f, false, ringPaint)
-            }
-            PillPhase.MANUAL -> {
-                ringPaint.color = InkPaper.PAPER
-                canvas.drawArc(ringRect, 0f, 360f, false, ringPaint)
-            }
-            PillPhase.PAUSED -> {
-                ringPaint.color = InkPaper.PAPER
-                ringPaint.pathEffect = dash
-                canvas.drawArc(ringRect, 0f, 360f, false, ringPaint)
-            }
-            PillPhase.PROCESSING -> {
-                ringPaint.color = InkPaper.PAPER
-                canvas.drawArc(ringRect, spin, 90f, false, ringPaint)
-            }
-            PillPhase.ERROR -> {
-                ringPaint.color = InkPaper.AMBER
-                canvas.drawArc(ringRect, 0f, 360f, false, ringPaint)
-            }
-            PillPhase.OFF -> {
-                ringPaint.color = InkPaper.PAPER
-                ringPaint.alpha = 90
-                canvas.drawArc(ringRect, 0f, 360f, false, ringPaint)
-            }
-        }
     }
 
     private fun syncAnimations() {
@@ -504,4 +484,8 @@ class FloatingControlPillView(context: Context) : View(context) {
     fun confirmHaptic() = haptic(Haptic.CONFIRM)
 
     private enum class Haptic { EDGE, LONG_PRESS, CONFIRM }
+
+    private companion object {
+        const val MAX_MOVE_TO_ATTEMPTS = 30
+    }
 }

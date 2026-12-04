@@ -26,7 +26,6 @@ class LetteringRendererTest {
             id = 0,
             kind = BubbleKind.DIALOGUE,
             sourceText = "おはよう！今日も早いね",
-            cacheKey = "ja|おはよう！今日も早いね",
             orientation = Orientation.VERTICAL,
             unionRect = union,
             patchRect = union.expand(12),
@@ -71,7 +70,6 @@ class LetteringRendererTest {
             id = 1,
             kind = BubbleKind.DIALOGUE,
             sourceText = "おはよう",
-            cacheKey = "ja|おはよう",
             orientation = Orientation.VERTICAL,
             unionRect = union,
             patchRect = union.expand(8),
@@ -107,7 +105,6 @@ class LetteringRendererTest {
             id = 2,
             kind = BubbleKind.SFX,
             sourceText = "ドン",
-            cacheKey = "ja|ドン",
             orientation = Orientation.VERTICAL,
             unionRect = union,
             patchRect = union.expand(8),
@@ -160,14 +157,13 @@ class LetteringRendererTest {
     }
 
     @Test
-    fun freeTextCompactHasTransparentFillAndCoverHasOpaqueFill() {
+    fun freeTextAlwaysCleansLocallyWithSoftFeatherRegardlessOfSfxMode() {
         val context = RuntimeEnvironment.getApplication()
         val union = IntRect(200, 300, 260, 400)
         val cluster = SpeechBubbleCluster(
             id = 3,
             kind = BubbleKind.FREE_TEXT,
             sourceText = "ジャバー",
-            cacheKey = "ja|ジャバー",
             orientation = Orientation.HORIZONTAL,
             unionRect = union,
             patchRect = union.expand(8),
@@ -177,9 +173,10 @@ class LetteringRendererTest {
             charSizePx = 50f,
             angleDeg = 0f,
             members = emptyList(),
+            ringStddev = 0.04f,
         )
 
-        // 1. Compact mode -> transparent fill (fillColor = 0)
+        // Under COMPACT, FREE_TEXT still cleans the source glyphs with sampled local paper (no double-vision).
         val compactPage = LetteringRenderer(context).build(
             clusters = listOf(cluster),
             translations = mapOf(3 to "SPLASH"),
@@ -190,10 +187,12 @@ class LetteringRendererTest {
             debugLines = emptyList(),
         )
         val compactBubble = compactPage.bubbles.single()
-        org.junit.Assert.assertEquals(0, compactBubble.fillColor)
+        org.junit.Assert.assertEquals(InkPaper.PAPER, compactBubble.fillColor)
+        org.junit.Assert.assertEquals(InkPaper.INK, compactBubble.textColor)
+        assertTrue(compactBubble.softFeatherPx > 0f)
         org.junit.Assert.assertEquals("SPLASH", compactBubble.layout.text.toString())
 
-        // 2. Cover mode -> opaque fill (fillColor != 0)
+        // Under COVER, FREE_TEXT uses the same local paper fill (never an ugly black box over white art).
         val coverPage = LetteringRenderer(context).build(
             clusters = listOf(cluster),
             translations = mapOf(3 to "SPLASH"),
@@ -204,7 +203,20 @@ class LetteringRendererTest {
             debugLines = emptyList(),
         )
         val coverBubble = coverPage.bubbles.single()
-        org.junit.Assert.assertNotEquals(0, coverBubble.fillColor)
+        org.junit.Assert.assertEquals(InkPaper.PAPER, coverBubble.fillColor)
+        org.junit.Assert.assertEquals(InkPaper.INK, coverBubble.textColor)
+
+        // Under OFF, FREE_TEXT is NOT hidden (sfxMode only controls SFX).
+        val offPage = LetteringRenderer(context).build(
+            clusters = listOf(cluster),
+            translations = mapOf(3 to "SPLASH"),
+            settings = Settings(sfxMode = app.serifu.core.model.SfxMode.OFF),
+            frameW = 1080,
+            frameH = 1920,
+            rotation = 0,
+            debugLines = emptyList(),
+        )
+        org.junit.Assert.assertEquals(1, offPage.bubbles.size)
     }
 }
 

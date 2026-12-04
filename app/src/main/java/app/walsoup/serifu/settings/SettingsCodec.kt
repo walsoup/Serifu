@@ -48,7 +48,7 @@ internal object SettingsKeys {
     val reasoningEffort = stringPreferencesKey("reasoningEffort")
 }
 
-internal fun Settings.writeTo(prefs: MutablePreferences) {
+internal fun Settings.writeTo(prefs: MutablePreferences, encryptApiKey: (String) -> String = { it }) {
     prefs[SettingsKeys.mode] = mode.name
     prefs[SettingsKeys.sourceLanguage] = sourceLanguage.name
     prefs[SettingsKeys.targetLanguage] = targetLanguage
@@ -73,13 +73,16 @@ internal fun Settings.writeTo(prefs: MutablePreferences) {
     prefs[SettingsKeys.debugOverlay] = debugOverlay
     prefs[SettingsKeys.dynamicColor] = dynamicColor
     prefs[SettingsKeys.onboardingDone] = onboardingDone
-    prefs[SettingsKeys.aiApiKey] = aiApiKey
+    prefs[SettingsKeys.aiApiKey] = encryptApiKey(aiApiKey)
     prefs[SettingsKeys.aiModel] = aiModel
     prefs[SettingsKeys.aiEndpoint] = aiEndpoint
     prefs[SettingsKeys.reasoningEffort] = reasoningEffort.name
 }
 
-internal fun Preferences.toSettings(defaultReaders: Set<String>): Settings {
+internal fun Preferences.toSettings(
+    defaultReaders: Set<String>,
+    decryptApiKey: (String?) -> String = { it.orEmpty() },
+): Settings {
     val defaults = Settings()
     return Settings(
         mode = enumOr(this[SettingsKeys.mode], defaults.mode),
@@ -87,7 +90,9 @@ internal fun Preferences.toSettings(defaultReaders: Set<String>): Settings {
         targetLanguage = this[SettingsKeys.targetLanguage] ?: defaults.targetLanguage,
         quality = enumOr(this[SettingsKeys.quality], defaults.quality),
         onDeviceEngine = enumOr(this[SettingsKeys.onDeviceEngine], defaults.onDeviceEngine),
-        bergamotVariant = enumOr(this[SettingsKeys.bergamotVariant], defaults.bergamotVariant),
+        // Bergamot is Full-only since 1.0.0; stored Lite installs migrate silently.
+        bergamotVariant = enumOr(this[SettingsKeys.bergamotVariant], defaults.bergamotVariant)
+            .let { if (it == ModelVariant.LITE) ModelVariant.FULL else it },
         settleDelayMs = Tuning.snapSettleDelay(this[SettingsKeys.settleDelayMs] ?: defaults.settleDelayMs),
         readerPackages = this[SettingsKeys.readerPackages] ?: defaultReaders,
         letteringFont = enumOr(this[SettingsKeys.letteringFont], defaults.letteringFont),
@@ -105,7 +110,7 @@ internal fun Preferences.toSettings(defaultReaders: Set<String>): Settings {
         debugOverlay = this[SettingsKeys.debugOverlay] ?: defaults.debugOverlay,
         dynamicColor = this[SettingsKeys.dynamicColor] ?: defaults.dynamicColor,
         onboardingDone = this[SettingsKeys.onboardingDone] ?: defaults.onboardingDone,
-        aiApiKey = this[SettingsKeys.aiApiKey] ?: defaults.aiApiKey,
+        aiApiKey = decryptApiKey(this[SettingsKeys.aiApiKey]).ifEmpty { defaults.aiApiKey },
         aiModel = this[SettingsKeys.aiModel] ?: defaults.aiModel,
         aiEndpoint = this[SettingsKeys.aiEndpoint] ?: defaults.aiEndpoint,
         reasoningEffort = enumOr(this[SettingsKeys.reasoningEffort], defaults.reasoningEffort),

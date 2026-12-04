@@ -49,7 +49,8 @@ object Reducer {
     }
 
     private fun onSettleElapsed(state: CoordinatorState, now: Long, config: ReducerConfig): Transition {
-        if (state.phase !is Phase.Settling) return stay(state)
+        val settling = state.phase as? Phase.Settling ?: return stay(state)
+        if (now < settling.deadline) return stay(state)
         if (config.hudVisible && config.canAuto(ignoreHud = true)) return stay(state)
         if (!config.canAuto()) {
             if (!config.readerForeground || !config.screenOn || config.mode == TriggerMode.OFF) {
@@ -65,10 +66,8 @@ object Reducer {
     }
 
     private fun onPillTap(state: CoordinatorState, config: ReducerConfig): Transition {
-        if (config.mode == TriggerMode.OFF) {
-            return Transition(state, listOf(Effect.SetMode(TriggerMode.AUTO)))
-        }
-        if (!config.readerForeground || !config.screenOn || state.phase is Phase.Off) return stay(state)
+        if (!config.readerForeground || !config.screenOn) return stay(state)
+        if (config.mode != TriggerMode.OFF && state.phase is Phase.Off) return stay(state)
         val generation = state.generation + 1
         return Transition(
             state.copy(
@@ -94,6 +93,9 @@ object Reducer {
                 listOf(Effect.Process(event.generation, event.frameId)),
             )
         }
+        // A duplicate success for the frame already being processed must not
+        // recycle it out from under the in-flight Process.
+        if ((state.phase as? Phase.Processing)?.frameId == event.frameId) return stay(state)
         return Transition(state, listOf(Effect.RecycleFrame(event.frameId)))
     }
 
@@ -103,14 +105,18 @@ object Reducer {
         now: Long,
         config: ReducerConfig,
     ): Transition {
+        // Terminal failures obey the same generation/phase guards as the retry
+        // branch: a stale failure from a cancelled capture must not yank the new
+        // generation into Error. Phase.Showing is included because a scroll-shift
+        // preview transitions the same generation to Showing while OCR is still in flight.
+        val awaiting = state.phase is Phase.Capturing || state.phase is Phase.Processing || state.phase is Phase.Showing
+        if (!awaiting || event.generation != state.generation) return stay(state)
         if (event.failure == CaptureFailure.NO_ACCESS) {
             return failed(state, ErrorKind.PERMISSION_LOST, Effect.NotifyPermissionLost)
         }
         if (event.failure == CaptureFailure.SECURE) {
             return failed(state, ErrorKind.SECURE_WINDOW, Effect.ShowSecureTooltip)
         }
-        val awaiting = state.phase is Phase.Capturing || state.phase is Phase.Processing
-        if (!awaiting || event.generation != state.generation) return stay(state)
         val delay = retryDelay(event.failure, state.captureRetries, config) ?: return failed(
             state,
             ErrorKind.CAPTURE_FAILED,

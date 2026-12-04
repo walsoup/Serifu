@@ -45,13 +45,37 @@ fun loadLaunchableApps(context: Context): List<LaunchableApp> {
  */
 val LocalLaunchableAppsOverride = staticCompositionLocalOf<List<LaunchableApp>?> { null }
 
+private object LaunchableAppsCache {
+    private const val TTL_MS = 60_000L
+
+    @Volatile
+    var apps: List<LaunchableApp>? = null
+        private set
+
+    @Volatile
+    var loadedAtMs: Long = 0L
+        private set
+
+    fun isFresh(nowMs: Long = android.os.SystemClock.elapsedRealtime()): Boolean =
+        apps != null && (nowMs - loadedAtMs) < TTL_MS
+
+    fun store(list: List<LaunchableApp>, nowMs: Long = android.os.SystemClock.elapsedRealtime()) {
+        apps = list
+        loadedAtMs = nowMs
+    }
+}
+
 /** Loads launchable apps off the main thread; empty until loaded. */
 @Composable
 fun rememberLaunchableApps(): List<LaunchableApp> {
     LocalLaunchableAppsOverride.current?.let { return it }
     val context = LocalContext.current
-    val apps by produceState(emptyList(), context) {
-        value = withContext(Dispatchers.IO) { loadLaunchableApps(context) }
+    val apps by produceState(LaunchableAppsCache.apps ?: emptyList(), context) {
+        if (!LaunchableAppsCache.isFresh()) {
+            val loaded = withContext(Dispatchers.IO) { loadLaunchableApps(context) }
+            LaunchableAppsCache.store(loaded)
+            value = loaded
+        }
     }
     return apps
 }

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_entry_title">Translate a whole book</string>
+    <string name="book_entry_subtitle">Import images, a folder, CBZ, or PDF</string>
+    <string name="book_library_title">Books</string>
+    <string name="book_library_empty">No books yet.</string>
+    <string name="book_section_import">Import</string>
+    <string name="book_section_library">Library</string>
+    <string name="book_pick_file">Pick file</string>
+    <string name="book_pick_folder">Pick folder</string>
+    <string name="book_pick_pages">Pick pages</string>
+    <string name="book_import_images">Images</string>
+    <string name="book_import_folder">Folder</string>
+    <string name="book_import_cbz_pdf">CBZ or PDF</string>
+    <string name="book_action_cancel">Cancel</string>
+    <string name="book_action_resume">Resume</string>
+    <string name="book_action_delete">Delete</string>
+    <string name="book_action_open">Read</string>
+    <string name="book_action_export_cbz">Export CBZ</string>
+    <string name="book_action_save_gallery">Save to gallery</string>
+    <string name="book_delete_title">Delete book?</string>
+    <string name="book_delete_body">This removes %1$s and its translated pages from Serifu.</string>
+    <string name="book_status_running">Translating · %1$d/%2$d</string>
+    <string name="book_status_done">%1$d pages</string>
+    <string name="book_status_paused">%1$d/%2$d · Paused</string>
+    <string name="book_status_failed">%1$d/%2$d · Failed</string>
+    <string name="book_notif_channel_name">Book translation</string>
+    <string name="book_notif_title">Serifu</string>
+    <string name="book_notif_progress">Translating %1$s · %2$d/%3$d</string>
+    <string name="book_reader_tap_hint">Tap a page to toggle original</string>
+    <string name="book_reader_original_badge">Original</string>
+    <string name="book_export_done">Saved CBZ</string>
+    <string name="book_gallery_done">Saved %1$d pages to Pictures/Serifu</string>
+</resources>
