@@ -170,11 +170,12 @@ internal fun ReaderPage(
         LanguageModelManager.refreshDownloaded()
     }
     // The hide/show hint lives in a toast shown once, not in a permanent header row.
+    val sampleToolbarTip = stringResource(R.string.sample_toolbar_tip)
     var tipToastShown by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!tipToastShown) {
             tipToastShown = true
-            Toast.makeText(context, context.getString(R.string.sample_toolbar_tip), Toast.LENGTH_LONG).show()
+            Toast.makeText(context, sampleToolbarTip, Toast.LENGTH_LONG).show()
         }
     }
     var viewMode by remember {
