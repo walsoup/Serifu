@@ -103,7 +103,7 @@ class ReducerTest {
     }
 
     @Test
-    fun pillTapScansNowAndOffSwitchesToAuto() {
+    fun pillTapScansNowAndOffTranslatesOnceStayingOff() {
         val config = auto(minIntervalMs = 350, lastScreenshotUptimeMs = 1_000)
         val from = listOf(
             Phase.Idle,
@@ -132,8 +132,67 @@ class ReducerTest {
             now = 0,
             auto(mode = TriggerMode.OFF),
         )
-        assertEquals(Phase.Off, off.state.phase)
-        assertEquals(listOf(Effect.SetMode(TriggerMode.AUTO)), off.effects)
+        assertEquals(Phase.Capturing, off.state.phase)
+        assertEquals(1, off.state.generation)
+        assertEquals(
+            listOf(
+                Effect.InvalidateGeneration,
+                Effect.HideCanvas,
+                Effect.CancelSettle,
+                Effect.Capture(1, 350),
+            ),
+            off.effects,
+        )
+    }
+
+    @Test
+    fun offPillTapTranslatesOnceAndShowsThePage() {
+        val config = auto(mode = TriggerMode.OFF)
+        val tapped = Reducer.reduce(CoordinatorState(phase = Phase.Off), Event.PillTap, now = 0, config)
+        assertEquals(Phase.Capturing, tapped.state.phase)
+        val captured = Reducer.reduce(
+            tapped.state,
+            Event.CaptureSucceeded(tapped.state.generation, frameId = 7),
+            now = 1,
+            config,
+        )
+        assertEquals(Phase.Processing(7), captured.state.phase)
+        val ready = Reducer.reduce(
+            captured.state,
+            Event.PageReady(captured.state.generation, pageId = 11),
+            now = 2,
+            config,
+        )
+        assertEquals(Phase.Showing(11), ready.state.phase)
+        assertEquals(listOf(Effect.ShowPage(11)), ready.effects)
+    }
+
+    @Test
+    fun offPillTapSecureFailureShowsTheTooltipWithoutSwitchingMode() {
+        val config = auto(mode = TriggerMode.OFF)
+        val tapped = Reducer.reduce(CoordinatorState(phase = Phase.Off), Event.PillTap, now = 0, config)
+        val secure = Reducer.reduce(
+            tapped.state,
+            Event.CaptureFailed(tapped.state.generation, CaptureFailure.SECURE),
+            now = 1,
+            config,
+        )
+        assertEquals(Phase.Error(ErrorKind.SECURE_WINDOW), secure.state.phase)
+        assertTrue(secure.effects.contains(Effect.ShowSecureTooltip))
+    }
+
+    @Test
+    fun offPillTapPermissionLossNotifiesWithoutSwitchingMode() {
+        val config = auto(mode = TriggerMode.OFF)
+        val tapped = Reducer.reduce(CoordinatorState(phase = Phase.Off), Event.PillTap, now = 0, config)
+        val lost = Reducer.reduce(
+            tapped.state,
+            Event.CaptureFailed(tapped.state.generation, CaptureFailure.NO_ACCESS),
+            now = 1,
+            config,
+        )
+        assertEquals(Phase.Error(ErrorKind.PERMISSION_LOST), lost.state.phase)
+        assertTrue(lost.effects.contains(Effect.NotifyPermissionLost))
     }
 
     @Test
@@ -147,6 +206,22 @@ class ReducerTest {
         val stale = Reducer.reduce(capturing, Event.CaptureSucceeded(4, frameId = 8), now = 0, auto())
         assertEquals(capturing, stale.state)
         assertEquals(listOf(Effect.RecycleFrame(8)), stale.effects)
+    }
+
+    @Test
+    fun duplicateSuccessForTheFrameInFlightIsNotRecycled() {
+        val processing = CoordinatorState(phase = Phase.Processing(9), generation = 5)
+        val dup = Reducer.reduce(processing, Event.CaptureSucceeded(5, frameId = 9), now = 0, auto())
+        assertEquals(processing, dup.state)
+        assertEquals(emptyList(), dup.effects)
+    }
+
+    @Test
+    fun earlySettleElapsedIsIgnored() {
+        val settling = CoordinatorState(phase = Phase.Settling(500), generation = 7)
+        val early = Reducer.reduce(settling, Event.SettleElapsed, now = 499, auto())
+        assertEquals(settling, early.state)
+        assertEquals(emptyList(), early.effects)
     }
 
     @Test
@@ -200,13 +275,32 @@ class ReducerTest {
 
     @Test
     fun permissionLossAndSecureWindowAreFatal() {
-        val idle = CoordinatorState(phase = Phase.Idle, generation = 1)
-        val lost = Reducer.reduce(idle, Event.CaptureFailed(9, CaptureFailure.NO_ACCESS), now = 0, auto())
+        val capturing = CoordinatorState(phase = Phase.Capturing, generation = 1)
+        val lost = Reducer.reduce(capturing, Event.CaptureFailed(1, CaptureFailure.NO_ACCESS), now = 0, auto())
         assertEquals(Phase.Error(ErrorKind.PERMISSION_LOST), lost.state.phase)
         assertEquals(
             listOf(Effect.HideCanvas, Effect.CancelSettle, Effect.NotifyPermissionLost),
             lost.effects,
         )
+        // Stale terminal failures from a cancelled generation are ignored, not fatal.
+        val staleLost = Reducer.reduce(capturing, Event.CaptureFailed(9, CaptureFailure.NO_ACCESS), now = 0, auto())
+        assertEquals(capturing, staleLost.state)
+        assertEquals(emptyList(), staleLost.effects)
+        val staleCaptureSecure = Reducer.reduce(
+            capturing,
+            Event.CaptureFailed(9, CaptureFailure.SECURE),
+            now = 0,
+            auto(),
+        )
+        assertEquals(capturing, staleCaptureSecure.state)
+        assertEquals(emptyList(), staleCaptureSecure.effects)
+        val currentSecure = Reducer.reduce(
+            capturing,
+            Event.CaptureFailed(1, CaptureFailure.SECURE),
+            now = 0,
+            auto(),
+        )
+        assertEquals(Phase.Error(ErrorKind.SECURE_WINDOW), currentSecure.state.phase)
         val processing = CoordinatorState(phase = Phase.Processing(4), generation = 6)
         val secure = Reducer.reduce(processing, Event.FrameIsSecureBlack(6), now = 0, auto())
         assertEquals(Phase.Error(ErrorKind.SECURE_WINDOW), secure.state.phase)

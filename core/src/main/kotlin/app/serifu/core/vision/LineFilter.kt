@@ -13,9 +13,12 @@ data class FilteredLine(
 )
 
 object LineFilter {
-    private val punctuationOnly = Regex("^[\\p{Punct}\\s·・—–-]+$")
-    private val latinOnly = Regex("^[A-Za-z0-9\\p{Punct}\\s·・—–-]+$")
+    // \p{P} (all Unicode punctuation), not ASCII-only \p{Punct}: lines of 。。。/！！！/、、、
+    // must not survive to the translator. Runs on raw OCR text (NFKC happens later).
+    private val punctuationOnly = Regex("^[\\p{P}\\s·・—–-]+$")
+    private val latinOnly = Regex("^[A-Za-z0-9\\p{P}\\s·・—–-]+$")
     private val hasCjk = Regex("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]")
+    private val hasLatinAlnum = Regex("[A-Za-z0-9]")
 
     fun keep(
         lines: List<OcrLine>,
@@ -33,10 +36,19 @@ object LineFilter {
             // A recognizer with no confidence score reports 0 for every line. Dropping those would erase the page.
             if (line.confidence > 0f && line.confidence < Tuning.LINE_MIN_CONFIDENCE) return@mapNotNull null
             val cjkCount = hasCjk.findAll(text).count()
-            if (skipLatin && (latinOnly.matches(text) || cjkCount == 0 || (text.length >= 4 && cjkCount.toFloat() / text.length < 0.25f))) {
-                return@mapNotNull null
+            if (skipLatin) {
+                val folded = foldFullwidth(text)
+                val latinCount = hasLatinAlnum.findAll(folded).count()
+                val letterCount = cjkCount + latinCount
+                // Compare CJK share against actual letters/digits rather than total length so
+                // punctuation and prolonged-sound marks (e.g. "何……!?", "えーーーー") are never dropped.
+                if (latinOnly.matches(folded) || cjkCount == 0 ||
+                    (letterCount >= 4 && cjkCount.toFloat() / letterCount < 0.25f)
+                ) {
+                    return@mapNotNull null
+                }
             }
-            if (pill != null && !pill.isEmpty && pill.contains(box)) return@mapNotNull null
+            if (pill != null && !pill.isEmpty && overlapsPill(box, pill)) return@mapNotNull null
             val orientation = orientationOf(line)
             FilteredLine(
                 line = line,
@@ -45,6 +57,39 @@ object LineFilter {
                 rotated = isOffAxis(line.angleDeg),
             )
         }
+    }
+
+    private fun overlapsPill(box: IntRect, pill: IntRect): Boolean {
+        if (pill.contains(box)) return true
+        val inter = pill.intersect(box)
+        if (inter.isEmpty) return false
+        val boxArea = box.width.toLong() * box.height.toLong()
+        if (boxArea <= 0L) return false
+        val interArea = inter.width.toLong() * inter.height.toLong()
+        return interArea.toFloat() / boxArea.toFloat() >= Tuning.PILL_OVERLAP_DROP_FRACTION
+    }
+
+    /**
+     * Folds fullwidth ASCII (U+FF01-U+FF5E) and the ideographic space to ASCII
+     * before the Latin test. The filter sees raw OCR text; NFKC normalization
+     * happens later for rendering.
+     */
+    private fun foldFullwidth(text: String): String {
+        var folded: StringBuilder? = null
+        for (i in text.indices) {
+            val c = text[i]
+            val code = c.code
+            val mapped = when {
+                code in 0xFF01..0xFF5E -> (code - 0xFEE0).toChar()
+                code == 0x3000 -> ' '
+                else -> c
+            }
+            if (mapped != c && folded == null) {
+                folded = StringBuilder(text.length).append(text, 0, i)
+            }
+            folded?.append(mapped)
+        }
+        return folded?.toString() ?: text
     }
 
     /**

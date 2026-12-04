@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_trigger_auto_hint">Translates each page once you stop scrolling</string>
+    <string name="home_behavior_label">Behavior</string>
+    <string name="home_sample_page">Sample page test</string>
+    <string name="home_select_apps">Select apps</string>
+    <string name="home_badge_downloading">Downloading</string>
+    <string name="home_bergamot_missing_fallback">Bergamot not downloaded · using ML Kit fallback</string>
+    <string name="home_mlkit_fallback_caption">ML Kit is the active fallback</string>
+    <string name="home_progress_bytes">%1$d / %2$d MB · %3$d%%</string>
+    <string name="home_storage_summary">~%1$d MB total · %2$d Bergamot, %3$d ML Kit</string>
+    <string name="home_download_cellular">Download over cellular? (%1$d MB)</string>
+    <string name="home_download_cellular_body">Uses the current network for this download</string>
+    <string name="home_cancel_download">Cancel download</string>
+    <string name="home_behavior_settle_summary">Translates %1$d ms after you stop scrolling</string>
+</resources>

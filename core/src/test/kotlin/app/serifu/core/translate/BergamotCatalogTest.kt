@@ -3,6 +3,7 @@ package app.serifu.core.translate
 import app.serifu.core.model.ModelVariant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -66,6 +67,45 @@ class BergamotCatalogTest {
     }
 
     @Test
+    fun routesForSourceSkipsUnresolvableTargets() {
+        val catalog = BergamotCatalog.parse(SAMPLE)
+        val routes = BergamotCatalog.routesForSource(
+            catalog,
+            "ja",
+            listOf("en", "fr", "de", "ja"),
+            ModelVariant.FULL,
+        )
+        assertEquals(listOf("en", "fr"), routes.map { it.targetTag })
+        assertIs<ModelRoute.Direct>(routes[0].route)
+        assertIs<ModelRoute.Pivot>(routes[1].route)
+    }
+
+    @Test
+    fun norwegianResolvesToBokmal() {
+        assertEquals("nb", BergamotCatalog.catalogLanguage("no"))
+        val catalog = BergamotCatalog.fromRecords(
+            pairRecords("ja", "en") + pairRecords("en", "nb"),
+        )
+        val route = BergamotCatalog.resolveRoute(catalog, "ja", "no", ModelVariant.FULL)
+        assertIs<ModelRoute.Pivot>(route)
+        assertEquals("en", route.first.to)
+        assertEquals("nb", route.second.to)
+    }
+
+    private fun pairRecords(from: String, to: String): List<CatalogRecord> {
+        fun rec(type: String) = CatalogRecord(
+            name = "$type.$from$to.bin",
+            version = "1.0",
+            fileType = type,
+            architecture = "base",
+            sourceLanguage = from,
+            targetLanguage = to,
+            attachment = CatalogAttachment(location = "x/$type.bin"),
+        )
+        return listOf(rec("model"), rec("lex"), rec("vocab"))
+    }
+
+    @Test
     fun splitVocabPairsAreAccepted() {
         val catalog = BergamotCatalog.parse(SAMPLE)
         val enJa = catalog.pair("en", "ja")
@@ -83,6 +123,13 @@ class BergamotCatalogTest {
         assertTrue(BergamotCatalog.compareVersion("1.0.0", "1.0.0-beta1") > 0)
         assertTrue(BergamotCatalog.compareVersion("1.0.0-beta2", "1.0.0-beta1") > 0)
         assertTrue(BergamotCatalog.compareVersion("1.10", "1.9") > 0)
+        assertTrue(BergamotCatalog.compareVersion("1.0.0-beta.10", "1.0.0-beta.2") > 0)
+    }
+
+    @Test
+    fun malformedBodyThrowsIllegalArgument() {
+        assertFailsWith<IllegalArgumentException> { BergamotCatalog.parse("not json") }
+        assertFailsWith<IllegalArgumentException> { BergamotCatalog.parse("""{"data": "oops"}""") }
     }
 
     private companion object {

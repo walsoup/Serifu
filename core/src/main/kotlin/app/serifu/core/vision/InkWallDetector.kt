@@ -4,18 +4,15 @@ import app.serifu.core.Tuning
 import app.serifu.core.geometry.IntRect
 import app.serifu.core.geometry.RectMath
 import app.serifu.core.image.LumaImage
+import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.roundToInt
+import kotlin.math.min
 
 /**
  * Ink-wall test C4 (plan.md 10.5): two adjacent bubbles are separated by a
- * dark ink border. Sampling is dense (every pixel) along 3 parallel rays so
- * a 2 px border is never stepped over.
- *
- * Deviation: the spec computes the background level on the quarter-scale luma
- * and samples the full-resolution luma. This implementation takes a single
- * full-resolution [LumaImage] and uses a 3 px full-res ring, which is the
- * stricter of the two and avoids threading two pyramids through the clusterer.
+ * contrasting border (dark ink on light bubbles, OR bright border on dark/inverted
+ * bubbles). Sampling steps 1 pixel at a time along 3 parallel rays so a thin
+ * 1–2 px border is never stepped over even on 2160p/4K pages.
  */
 object InkWallDetector {
     fun hasWall(
@@ -45,7 +42,7 @@ object InkWallDetector {
     private fun verticalWall(a: IntRect, b: IntRect, luma: LumaImage, refUnit: Float): Boolean {
         if (RectMath.gapX(a, b) <= 0) return false
         val top = max(a.top, b.top)
-        val bottom = minOf(a.bottom, b.bottom)
+        val bottom = min(a.bottom, b.bottom)
         if (bottom - top <= 0) return false
         val leftEdge: Int
         val rightEdge: Int
@@ -70,7 +67,7 @@ object InkWallDetector {
     private fun horizontalWall(a: IntRect, b: IntRect, luma: LumaImage, refUnit: Float): Boolean {
         if (RectMath.gapY(a, b) <= 0) return false
         val left = max(a.left, b.left)
-        val right = minOf(a.right, b.right)
+        val right = min(a.right, b.right)
         if (right - left <= 0) return false
         val topEdge: Int
         val bottomEdge: Int
@@ -105,10 +102,14 @@ object InkWallDetector {
         dy: Int,
         end: Int,
     ): Boolean {
-        val step = max(1, refUnit.roundToInt())
-        val minInkRunPx = Tuning.INK_RUN_REF_UNITS * refUnit
+        // Always step 1 px at a time so thin 1–2 px outlines are never skipped
+        // even on 2160p/high-res pages. On lower-res scans (refUnit < 1.0), a
+        // 1 px crisp black panel border has 1 core ink pixel + antialiased edges,
+        // so allow core contrast (>= 0.45) to register a 1 px run.
+        val minInkRunPx = (Tuning.INK_RUN_REF_UNITS * refUnit).coerceIn(1.5f, 2.0f)
         var inkRuns = 0
         var inkLenPx = 0
+        var maxRunContrast = 0f
         var inInk = false
         var runHadPriorBg = false
         var seenBg = false
@@ -116,26 +117,36 @@ object InkWallDetector {
         var otherRunFound = false
         var x = x0
         var y = y0
+        fun countsAsWallRun(): Boolean {
+            if (!runHadPriorBg) return false
+            if (inkLenPx >= minInkRunPx) return true
+            return refUnit < 1.0f && inkLenPx >= 1 && maxRunContrast >= 0.45f
+        }
         // Walk the gap only: glyph ink touching the ray ends is not a border
         // run unless background was seen before it.
         while (x in 0 until luma.width && y in 0 until luma.height) {
             if (dx != 0 && x >= end) break
             if (dy != 0 && y >= end) break
             val sample = luma[x, y] / 255f
-            val isInk = sample < bg - Tuning.INK_DELTA
-            val isBg = !isInk && kotlin.math.abs(sample - bg) <= Tuning.BG_TOLERANCE
+            val contrast = abs(sample - bg)
+            // Polarity-symmetric: dark border on light/mid interior OR bright border on dark interior.
+            val isInk = contrast >= Tuning.INK_DELTA
+            val isBg = !isInk && contrast <= Tuning.BG_TOLERANCE
             if (isInk) {
                 if (!inInk) {
                     inInk = true
                     inkLenPx = 0
+                    maxRunContrast = 0f
                     runHadPriorBg = seenBg
                 }
-                inkLenPx += step
+                inkLenPx++
+                if (contrast > maxRunContrast) maxRunContrast = contrast
             } else {
                 if (inInk) {
-                    if (inkLenPx >= minInkRunPx && runHadPriorBg) inkRuns++
+                    if (countsAsWallRun()) inkRuns++
                     inInk = false
                     inkLenPx = 0
+                    maxRunContrast = 0f
                 }
                 if (!isBg) {
                     otherStreak++
@@ -145,17 +156,25 @@ object InkWallDetector {
                     seenBg = true
                 }
             }
-            x += dx * step
-            y += dy * step
+            x += dx
+            y += dy
         }
-        if (inInk && inkLenPx >= minInkRunPx && runHadPriorBg) inkRuns++
+        if (inInk && countsAsWallRun()) inkRuns++
         if (inkRuns == 0) return false
         return inkRuns >= 2 || otherRunFound
     }
 
+    /**
+     * Dominant modal background luma on a 3 px ring around [boxes].
+     * Uses O(N) histogram-bin accumulation (zero sorting/boxing) so dense pages
+     * with 100+ OCR lines stay sub-millisecond. Works symmetrically for both
+     * dark/inverted bubbles and light bubbles.
+     */
     internal fun backgroundLevel(luma: LumaImage, boxes: List<IntRect>): Float {
         val ring = Tuning.SAMPLE_RING_PX
-        val samples = ArrayList<Int>(256)
+        val bins = IntArray(32)
+        val sums = LongArray(32)
+        var total = 0
         for (box in boxes) {
             val top = box.top - ring
             val bottom = box.bottom + ring
@@ -167,13 +186,51 @@ object InkWallDetector {
                 for (x in left until right) {
                     if (x !in 0 until luma.width) continue
                     if (interiorY && x in box.left until box.right) continue
-                    samples.add(luma[x, y])
+                    val v = luma[x, y]
+                    val b = (v shr 3).coerceIn(0, 31)
+                    bins[b]++
+                    sums[b] += v
+                    total++
                 }
             }
         }
+        if (total == 0) return 1f
+        return modalLumaFromBins(bins, sums)
+    }
+
+    internal fun modalLuma(samples: List<Int>): Float {
         if (samples.isEmpty()) return 1f
-        samples.sort()
-        val index = ((samples.size - 1) * Tuning.INK_WALL_BG_PERCENTILE).toInt().coerceIn(0, samples.size - 1)
-        return samples[index] / 255f
+        val bins = IntArray(32)
+        val sums = LongArray(32)
+        for (v in samples) {
+            val b = (v shr 3).coerceIn(0, 31)
+            bins[b]++
+            sums[b] += v
+        }
+        return modalLumaFromBins(bins, sums)
+    }
+
+    private fun modalLumaFromBins(bins: IntArray, sums: LongArray): Float {
+        var bestBin = 0
+        var bestWeight = -1
+        for (b in 0 until 32) {
+            var w = bins[b] * 2
+            if (b > 0) w += bins[b - 1]
+            if (b < 31) w += bins[b + 1]
+            if (w > bestWeight) {
+                bestWeight = w
+                bestBin = b
+            }
+        }
+        val loBin = (bestBin - 1).coerceAtLeast(0)
+        val hiBin = (bestBin + 1).coerceAtMost(31)
+        var sum = 0L
+        var count = 0
+        for (b in loBin..hiBin) {
+            sum += sums[b]
+            count += bins[b]
+        }
+        if (count == 0) return 1f
+        return (sum.toFloat() / count.toFloat()) / 255f
     }
 }

@@ -25,6 +25,7 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.coroutineContext
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -183,6 +184,32 @@ object LanguageModelManager {
             throw cancelled
         } catch (_: Exception) {
         }
+    }
+
+    /**
+     * On-disk size of installed ML Kit packs, keyed by language code.
+     * Missing entries were not found on disk; callers should not invent a
+     * second archive size for those.
+     */
+    fun installedBytes(context: Context): Map<String, Long> {
+        val downloaded = _downloadedCodes.value
+        if (downloaded.isEmpty()) return emptyMap()
+        val appContext = context.applicationContext
+        val roots = listOf(
+            File(appContext.noBackupFilesDir, "com.google.mlkit.translate.models"),
+            File(appContext.filesDir, "com.google.mlkit.translate.models"),
+        )
+        val result = HashMap<String, Long>()
+        for (code in downloaded) {
+            var size = 0L
+            for (root in roots) {
+                val dir = File(root, code)
+                if (!dir.isDirectory) continue
+                size += dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            }
+            if (size > 0L) result[code] = size
+        }
+        return result
     }
 
     suspend fun deletePack(code: String) = withContext(Dispatchers.IO) {

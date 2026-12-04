@@ -12,10 +12,11 @@ data class FitResult(
     val widthPx: Float,
     val heightPx: Float,
     val iterations: Int,
+    val fits: Boolean = true,
 )
 
 /**
- * Largest size that fits, then the overflow sequence: width +20%, height +30%, then 8 sp grown until the text fits.
+ * Largest size that fits, then the overflow sequence: width +20%, height +30%, then [absoluteMinPx] grown until the text fits.
  */
 object TextFitSearch {
     fun fit(
@@ -35,13 +36,33 @@ object TextFitSearch {
         }
         val widened = width * (1f + Tuning.OVERFLOW_WIDTH_FRACTION)
         if (accepts(lowSize, widened, height, measure)) {
-            return FitResult(lowSize, widened, height, 0)
+            return FitResult(lowSize, widened, height, 0, fits = true)
         }
         val taller = height * (1f + Tuning.OVERFLOW_HEIGHT_FRACTION)
         if (accepts(lowSize, widened, taller, measure)) {
-            return FitResult(lowSize, widened, taller, 0)
+            return FitResult(lowSize, widened, taller, 0, fits = true)
         }
         return grow(absoluteMinPx, widened, taller, measure)
+    }
+
+    /**
+     * Binary-searches the largest size in `[minPx, maxPx]` that satisfies
+     * [accepts] at fixed `(boxWidth, boxHeight)`. Returns `null` if even
+     * [minPx] does not fit.
+     */
+    fun searchExact(
+        boxWidth: Float,
+        boxHeight: Float,
+        minPx: Float,
+        maxPx: Float,
+        measure: (sizePx: Float, widthPx: Float) -> MeasuredLine,
+    ): FitResult? {
+        val lowSize = minOf(minPx, maxPx)
+        val highSize = maxOf(minPx, maxPx)
+        val width = boxWidth.coerceAtLeast(1f)
+        val height = boxHeight.coerceAtLeast(1f)
+        if (!accepts(lowSize, width, height, measure)) return null
+        return search(lowSize, highSize, width, height, measure)
     }
 
     private fun search(
@@ -65,7 +86,7 @@ object TextFitSearch {
                 hi = mid
             }
         }
-        return FitResult(best, width, height, iterations)
+        return FitResult(best, width, height, iterations, fits = true)
     }
 
     private fun grow(
@@ -85,7 +106,8 @@ object TextFitSearch {
             measured = measure(sizePx, width)
         }
         if (measured.heightPx > height) height = measured.heightPx
-        return FitResult(sizePx, width, height, 0)
+        val fits = !measured.midWordBreak && measured.heightPx <= height
+        return FitResult(sizePx, width, height, 0, fits = fits)
     }
 
     private fun accepts(

@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -36,8 +39,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -97,6 +98,8 @@ data class Palette(
     val container: Color = surfaceAlt,
     /** Vermilion tuned for small text on `bg`; `primary` stays the fill colour. */
     val primaryText: Color = primary,
+    /** Ready or enabled confirmation. Vermilion is for blockers, not this. */
+    val positive: Color = Color(0xFF1B7A45),
 )
 
 val LightPalette = Palette(
@@ -111,6 +114,7 @@ val LightPalette = Palette(
     onPrimary = Color(0xFFF3EEE3),
     inactive = Color(0xFFE4DDD0),
     primaryText = Color(0xFFC8322B),
+    positive = Color(0xFF1B7A45),
 )
 
 val DarkPalette = Palette(
@@ -125,6 +129,7 @@ val DarkPalette = Palette(
     onPrimary = Color(0xFFF3EEE3),
     inactive = Color(0xFF2E2A22),
     primaryText = Color(0xFFE0564C),
+    positive = Color(0xFF8ED0A6),
 )
 
 /** Types: DM-Sans-equivalent system sans for UI, monospace for technical values. */
@@ -154,6 +159,7 @@ object Serifu {
     /** Corner radii: one per kind of surface. */
     val radiusControl: Dp = 14.dp
     val radiusSurface: Dp = 16.dp
+    val radiusTag: Dp = 6.dp
 }
 
 /** Horizontal inset applied to rows; 0 on flat screens, set by containers that pad their rows. */
@@ -198,7 +204,7 @@ fun BrandLockup(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .padding(start = 10.dp)
                 .size(32.dp)
-                .clip(RoundedCornerShape(8.dp)),
+                .clip(RoundedCornerShape(7.dp)),
         )
     }
 }
@@ -319,7 +325,7 @@ fun SealMark(modifier: Modifier = Modifier, size: Dp = 32.dp, glyph: String = "ã
     }
 }
 
-/** Ink-filled pill when selected, outlined when not. A 44dp-high radio-style choice. */
+/** Ink-filled pill when selected, outlined when not. A 48dp-high radio-style choice. */
 @Composable
 fun Pill(
     text: String,
@@ -337,7 +343,7 @@ fun Pill(
 
     Box(
         modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
             .background(bgColor)
             .border(1.5.dp, borderColor, shape)
@@ -374,11 +380,22 @@ fun SettingLine(
     showChevron: Boolean = true,
     showHairline: Boolean = true,
     mono: Boolean = false,
+    positive: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
 ) {
     val tick = rememberTick()
     val c = Serifu.colors
+    val valueColor = when {
+        positive -> c.positive
+        warning -> c.primaryText
+        else -> c.textSecondary
+    }
+    val subtitleColor = when {
+        warning -> c.primaryText
+        positive -> c.positive
+        else -> c.textSecondary
+    }
     Column(modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -400,11 +417,13 @@ fun SettingLine(
             Column(Modifier.weight(1f)) {
                 Text(
                     label,
-                    style = Serifu.type.body,
-                    color = if (warning || emphasis) c.primaryText else c.text,
+                    style = Serifu.type.body.copy(
+                        fontWeight = if (emphasis) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = c.text,
                 )
                 if (subtitle != null) {
-                    Text(subtitle, style = Serifu.type.caption, color = c.textSecondary)
+                    Text(subtitle, style = Serifu.type.caption, color = subtitleColor)
                 }
             }
             if (value != null) {
@@ -412,7 +431,7 @@ fun SettingLine(
                 Text(
                     value,
                     style = if (mono) Serifu.type.monoSmall else Serifu.type.caption.copy(fontSize = 13.sp),
-                    color = c.textSecondary,
+                    color = valueColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 180.dp),
@@ -471,17 +490,28 @@ fun SwitchLine(
 @Composable
 fun SerifuSwitch(checked: Boolean) {
     val c = Serifu.colors
-    Switch(
-        checked = checked,
-        onCheckedChange = null,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = c.onPrimary,
-            checkedTrackColor = c.primary,
-            uncheckedThumbColor = c.onPrimary,
-            uncheckedTrackColor = c.inactive,
-            uncheckedBorderColor = c.inactive,
-        ),
-    )
+    val shape = RoundedCornerShape(percent = 50)
+    Box(
+        Modifier
+            .width(52.dp)
+            .height(32.dp)
+            .background(if (checked) c.primary else c.inactive, shape)
+            .then(
+                if (checked) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, c.textSecondary, shape)
+                },
+            )
+            .padding(4.dp),
+        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Box(
+            Modifier
+                .size(24.dp)
+                .background(c.onPrimary, CircleShape),
+        )
+    }
 }
 
 /** Primary text field built with Linen OutlinedTextField styling. */
@@ -496,6 +526,7 @@ fun SerifuTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
+    leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val c = Serifu.colors
@@ -511,6 +542,7 @@ fun SerifuTextField(
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
+        leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
         shape = shape,
         colors = OutlinedTextFieldDefaults.colors(
@@ -556,7 +588,7 @@ fun ActionButton(
             .heightIn(min = 52.dp)
             .clip(shape)
             .background(bg)
-            .then(if (style == ActionStyle.Ghost) Modifier.border(1.5.dp, c.hairline, shape) else Modifier)
+            .then(if (style == ActionStyle.Ghost) Modifier.border(1.5.dp, c.text.copy(alpha = 0.55f), shape) else Modifier)
             .clickable(enabled = enabled, role = Role.Button) {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick()
@@ -568,7 +600,7 @@ fun ActionButton(
             text,
             style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold),
             color = fg,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -596,7 +628,14 @@ fun SerifuSlider(
         ) {
             Text(label, style = Serifu.type.body, color = c.text, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(12.dp))
-            Text(valueText, style = Serifu.type.monoSmall, color = c.textSecondary)
+            Text(
+                valueText,
+                style = Serifu.type.monoSmall,
+                color = c.textSecondary,
+                maxLines = 3,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
         }
         if (subtitle != null) {
             Text(subtitle, style = Serifu.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 2.dp))
@@ -604,6 +643,9 @@ fun SerifuSlider(
         Slider(
             value = value,
             onValueChange = onChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
             valueRange = range,
             steps = steps,
             colors = SliderDefaults.colors(
@@ -622,16 +664,19 @@ fun SerifuSlider(
 @Composable
 fun SerifuConfirmDialog(
     title: String,
-    text: String,
+    text: String? = null,
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = Serifu.colors
+    val body = text?.takeIf { it.isNotBlank() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, style = Serifu.type.title, color = c.text) },
-        text = { Text(text, style = Serifu.type.body, color = c.textSecondary) },
+        text = body?.let { message ->
+            { Text(message, style = Serifu.type.body, color = c.textSecondary) }
+        },
         confirmButton = {
             ActionButton(confirmLabel, onClick = onConfirm, style = ActionStyle.Primary, modifier = Modifier.widthIn(min = 120.dp).width(IntrinsicSize.Max))
         },
@@ -746,7 +791,7 @@ fun StatusBadge(
     modifier: Modifier = Modifier,
 ) {
     val c = Serifu.colors
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(Serifu.radiusTag)
     val bg = if (warning || highlighted) c.surfaceAlt else c.container
     val border = if (warning || highlighted) c.primary else c.hairline
     val fg = if (warning || highlighted) c.primaryText else c.textSecondary
@@ -765,5 +810,111 @@ fun StatusBadge(
             maxLines = 1,
             softWrap = false,
         )
+    }
+}
+
+/** Equal-width segments for 2 or 3 short options. Active segment uses the selection fill (paper in dark, ink in light). */
+@Composable
+fun SegmentedControl(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tick = rememberTick()
+    val c = Serifu.colors
+    val outer = RoundedCornerShape(Serifu.radiusControl)
+    val inner = RoundedCornerShape(10.dp)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(outer)
+            .background(c.inactive)
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Box(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(inner)
+                    .background(if (selected) c.text else Color.Transparent)
+                    .selectable(selected = selected, role = Role.RadioButton) {
+                        tick()
+                        onSelect(index)
+                    }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                    color = if (selected) c.bg else c.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+/** Wrapping chips for 4 or more options. Active chip uses the selection fill with no checkmark. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ChipGrid(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tick = rememberTick()
+    val c = Serifu.colors
+    val shape = RoundedCornerShape(100)
+    FlowRow(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Box(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .widthIn(max = 240.dp)
+                    .clip(shape)
+                    .background(if (selected) c.text else Color.Transparent)
+                    .border(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) c.text else c.inactive,
+                        shape = shape,
+                    )
+                    .selectable(selected = selected, role = Role.RadioButton) {
+                        tick()
+                        onSelect(index)
+                    }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                    color = if (selected) c.bg else c.textSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }

@@ -73,6 +73,22 @@ class SettingsCodecTest {
     }
 
     @Test
+    fun storedLiteVariantMigratesToFull() {
+        val prefs = mutablePreferencesOf()
+        Settings(bergamotVariant = ModelVariant.LITE).writeTo(prefs)
+        val decoded = prefs.toSettings(defaultReaders = emptySet())
+        assertEquals(ModelVariant.FULL, decoded.bergamotVariant)
+    }
+
+    @Test
+    fun freshInstallDefaultsToBergamotFull() {
+        val fresh = mutablePreferencesOf().toSettings(defaultReaders = emptySet())
+        assertEquals(OnDeviceEngine.BERGAMOT, fresh.onDeviceEngine)
+        assertEquals(ModelVariant.FULL, fresh.bergamotVariant)
+        assertEquals(ActiveEngine.Kind.BERGAMOT, fresh.activeEngine.kind)
+    }
+
+    @Test
     fun missingReaderKeyUsesInstalledDefault() {
         val decoded = mutablePreferencesOf().toSettings(defaultReaders = setOf("app.mihon"))
         assertEquals(setOf("app.mihon"), decoded.readerPackages)
@@ -123,6 +139,18 @@ class SettingsCodecTest {
         assertEquals(ActiveEngine.Kind.ML_KIT, fast.activeEngine.kind)
         assertTrue(fast.activeEngine.usingMlKit)
         assertFalse(fast.activeEngine.usesApi)
+    }
+
+    @Test
+    fun apiKeyCodecHooksRoundTrip() {
+        val original = Settings(aiApiKey = "sk-live-key")
+        val prefs = mutablePreferencesOf()
+        original.writeTo(prefs, encryptApiKey = { "enc($it)" })
+        assertEquals("enc(sk-live-key)", prefs[SettingsKeys.aiApiKey])
+        val decoded = prefs.toSettings(defaultReaders = emptySet()) { stored ->
+            stored?.removePrefix("enc(")?.removeSuffix(")") ?: ""
+        }
+        assertEquals("sk-live-key", decoded.aiApiKey)
     }
 
     @Test

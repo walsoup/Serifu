@@ -1,6 +1,8 @@
 package app.walsoup.serifu.ui.testpage
 
+import android.app.Activity
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,6 +35,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
@@ -44,10 +50,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,8 +72,12 @@ import app.walsoup.serifu.ml.LanguageModelManager
 import app.walsoup.serifu.service.EventRouter
 import app.walsoup.serifu.service.SerifuAccessibilityService
 import app.walsoup.serifu.settings.Settings
+import app.walsoup.serifu.ui.design.ActionButton
+import app.walsoup.serifu.ui.design.ActionStyle
+import app.walsoup.serifu.ui.design.Hairline
 import app.walsoup.serifu.ui.design.Pill
 import app.walsoup.serifu.ui.design.Serifu
+import app.walsoup.serifu.ui.design.SerifuConfirmDialog
 import app.walsoup.serifu.ui.design.SerifuProgressBar
 import app.walsoup.serifu.ui.design.targetName
 import app.walsoup.serifu.ui.theme.SerifuTheme
@@ -73,6 +89,7 @@ class TestPageActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val startBottom = intent.getBooleanExtra(EXTRA_START_BOTTOM, false)
+        val finishSetup = intent.getBooleanExtra(EXTRA_FINISH_SETUP, false)
         val requestedLanguage = when (intent.getStringExtra(EXTRA_LANGUAGE)) {
             "ja" -> SourceLanguage.JA
             "ko" -> SourceLanguage.KO
@@ -85,8 +102,13 @@ class TestPageActivity : ComponentActivity() {
                 ReaderPage(
                     startBottom = startBottom,
                     requestedLanguage = requestedLanguage,
+                    finishSetup = finishSetup,
                     onBack = { finish() },
                     onEnableAccessibility = { SerifuApp.openAccessibilitySettings(this) },
+                    onFinishSetup = {
+                        setResult(Activity.RESULT_OK)
+                        finish()
+                    },
                 )
             }
         }
@@ -121,6 +143,7 @@ class TestPageActivity : ComponentActivity() {
     companion object {
         const val EXTRA_START_BOTTOM = "serifu.startBottom"
         const val EXTRA_LANGUAGE = "serifu.language"
+        const val EXTRA_FINISH_SETUP = "serifu.extra.FINISH_SETUP"
     }
 }
 
@@ -130,6 +153,8 @@ internal fun ReaderPage(
     requestedLanguage: SourceLanguage?,
     onBack: () -> Unit,
     onEnableAccessibility: () -> Unit,
+    finishSetup: Boolean = false,
+    onFinishSetup: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as? SerifuApp
@@ -143,6 +168,15 @@ internal fun ReaderPage(
     val inProgressCodes by LanguageModelManager.inProgressCodes.collectAsState()
     LaunchedEffect(Unit) {
         LanguageModelManager.refreshDownloaded()
+    }
+    // The hide/show hint lives in a toast shown once, not in a permanent header row.
+    val sampleToolbarTip = stringResource(R.string.sample_toolbar_tip)
+    var tipToastShown by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!tipToastShown) {
+            tipToastShown = true
+            Toast.makeText(context, sampleToolbarTip, Toast.LENGTH_LONG).show()
+        }
     }
     var viewMode by remember {
         mutableStateOf(
@@ -159,6 +193,13 @@ internal fun ReaderPage(
         chosenLanguage ?: settings.sourceLanguage
     }
     var showToolbar by remember { mutableStateOf(true) }
+    var showCellularConfirm by remember { mutableStateOf(false) }
+    var pendingCellularCodes by remember { mutableStateOf(emptySet<String>()) }
+    val coordinatorReady = SerifuAccessibilityService.instance?.coordinator != null
+    val neededCodes = listOf(selectedLanguage.tag, settings.targetLanguage).distinct()
+    val missingCodes = neededCodes.filter { it !in downloadedCodes }
+    val downloading = neededCodes.any { it in inProgressCodes }
+    val usingMlKit = settings.activeEngine.usingMlKit
     val c = Serifu.colors
     val scroll = rememberScrollState()
     LaunchedEffect(scroll.isScrollInProgress, mangaListState.isScrollInProgress) {
@@ -182,6 +223,44 @@ internal fun ReaderPage(
                 }
             }
         }
+    }
+    val onTranslate: () -> Unit = {
+        val service = SerifuAccessibilityService.instance
+        if (isServiceActive && service?.coordinator != null) {
+            showToolbar = false
+            scope.launch {
+                app?.settingsRepository?.update { current ->
+                    val withLanguage = current.copy(sourceLanguage = selectedLanguage)
+                    if (withLanguage.mode == TriggerMode.OFF) {
+                        withLanguage.copy(mode = TriggerMode.MANUAL)
+                    } else {
+                        withLanguage
+                    }
+                }
+                kotlinx.coroutines.delay(350)
+                service.coordinator?.onPillTap()
+            }
+        } else if (!isServiceActive) {
+            onEnableAccessibility()
+        }
+    }
+
+    if (showCellularConfirm) {
+        val cellularMb = pendingCellularCodes.sumOf { code ->
+            LanguageModelManager.ALL_PACKS.firstOrNull { it.code == code }?.sizeMb ?: 30
+        }
+        SerifuConfirmDialog(
+            title = stringResource(R.string.sample_cellular_title, cellularMb),
+            text = stringResource(R.string.sample_cellular_body),
+            confirmLabel = stringResource(R.string.download),
+            onConfirm = {
+                showCellularConfirm = false
+                if (app != null) {
+                    LanguageModelManager.startDownload(app.appScope, pendingCellularCodes, false, context)
+                }
+            },
+            onDismiss = { showCellularConfirm = false },
+        )
     }
 
     Column(
@@ -207,7 +286,7 @@ internal fun ReaderPage(
                 ) {
                     Box(
                         Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clickable(onClick = onBack),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -228,7 +307,7 @@ internal fun ReaderPage(
                             },
                             style = Serifu.type.headline.copy(fontSize = 17.sp),
                             color = c.text,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
@@ -242,44 +321,6 @@ internal fun ReaderPage(
                             maxLines = 1,
                         )
                     }
-                    Pill(
-                        text = if (isServiceActive) {
-                            stringResource(R.string.sample_translate)
-                        } else {
-                            stringResource(R.string.sample_enable)
-                        },
-                        selected = true,
-                        onClick = {
-                            val service = SerifuAccessibilityService.instance
-                            if (isServiceActive && service?.coordinator != null) {
-                                showToolbar = false
-                                scope.launch {
-                                    app?.settingsRepository?.update { current ->
-                                        val withLanguage = current.copy(sourceLanguage = selectedLanguage)
-                                        if (withLanguage.mode == TriggerMode.OFF) {
-                                            withLanguage.copy(mode = TriggerMode.MANUAL)
-                                        } else {
-                                            withLanguage
-                                        }
-                                    }
-                                    kotlinx.coroutines.delay(350)
-                                    service.coordinator?.onPillTap()
-                                }
-                            } else if (!isServiceActive) {
-                                onEnableAccessibility()
-                            }
-                        },
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Pill(
-                        text = stringResource(R.string.sample_boxes),
-                        selected = settings.debugOverlay,
-                        onClick = {
-                            scope.launch {
-                                app?.settingsRepository?.update { it.copy(debugOverlay = !it.debugOverlay) }
-                            }
-                        },
-                    )
                 }
 
                 if (!isServiceActive) {
@@ -291,12 +332,6 @@ internal fun ReaderPage(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 } else {
-                    val coordinatorReady = SerifuAccessibilityService.instance?.coordinator != null
-                    val neededCodes = listOf(selectedLanguage.tag, settings.targetLanguage).distinct()
-                    val missingCodes = neededCodes.filter { it !in downloadedCodes }
-                    val downloading = neededCodes.any { it in inProgressCodes }
-                    val usingMlKit = settings.activeEngine.usingMlKit
-
                     if (!coordinatorReady) {
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -336,25 +371,25 @@ internal fun ReaderPage(
                                 text = stringResource(R.string.sample_open_languages),
                                 selected = true,
                                 onClick = {
-                                    LanguageModelManager.startDownload(
-                                        app.appScope,
-                                        missingCodes.toSet(),
-                                        settings.wifiOnlyDownloads,
-                                        context,
-                                    )
+                                    val codes = missingCodes.toSet()
+                                    if (settings.wifiOnlyDownloads &&
+                                        !LanguageModelManager.isOnWifi(context)
+                                    ) {
+                                        pendingCellularCodes = codes
+                                        showCellularConfirm = true
+                                    } else {
+                                        LanguageModelManager.startDownload(
+                                            app.appScope,
+                                            codes,
+                                            settings.wifiOnlyDownloads,
+                                            context,
+                                        )
+                                    }
                                 },
                             )
                         }
                     }
                 }
-
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.sample_toolbar_tip),
-                    style = Serifu.type.caption,
-                    color = c.textSecondary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
 
                 Spacer(Modifier.height(8.dp))
                 Row(
@@ -432,13 +467,105 @@ internal fun ReaderPage(
                     Crossfade(targetState = selectedLanguage, label = "sample_page") { lang ->
                         SamplePage(
                             language = lang,
-                            modifier = Modifier.fillMaxWidth(),
+                            // Start the page below the header so the opening bubble clears it.
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                             onClick = { showToolbar = !showToolbar },
                         )
                     }
                 }
             }
         }
+
+        // Thumb zone: the page action, the boxes toggle, and a compact page readout.
+        // It hides with the header when the page is tapped.
+        AnimatedVisibility(
+            visible = showToolbar,
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+        ) {
+            val pageCount = if (viewMode == MangaViewMode.BLACK_JACK) BLACK_JACK_PAGES.size else 1
+            val topPage = if (viewMode == MangaViewMode.BLACK_JACK) {
+                (mangaListState.firstVisibleItemIndex + 1).coerceIn(1, BLACK_JACK_PAGES.size)
+            } else {
+                1
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(c.bg)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Hairline()
+                if (finishSetup) {
+                    ActionButton(
+                        text = stringResource(R.string.sample_done_finish_setup),
+                        onClick = onFinishSetup,
+                        style = ActionStyle.Ghost,
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ActionButton(
+                        text = if (isServiceActive) {
+                            stringResource(R.string.sample_translate)
+                        } else {
+                            stringResource(R.string.sample_enable)
+                        },
+                        onClick = onTranslate,
+                        style = ActionStyle.Primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ShowBoxesToggle(
+                        checked = settings.debugOverlay,
+                        onCheckedChange = {
+                            scope.launch {
+                                app?.settingsRepository?.update { it.copy(debugOverlay = !it.debugOverlay) }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "$topPage / $pageCount",
+                        style = Serifu.type.monoSmall,
+                        color = c.textSecondary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Dark outlined toggle for the debug boxes overlay. Never a solid pill. */
+@Composable
+private fun ShowBoxesToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Serifu.colors
+    val shape = RoundedCornerShape(Serifu.radiusControl)
+    Box(
+        modifier
+            .heightIn(min = 52.dp)
+            .clip(shape)
+            .background(if (checked) c.surfaceAlt else Color.Transparent)
+            .border(1.5.dp, c.text, shape)
+            .toggleable(value = checked, role = Role.Checkbox) { onCheckedChange(it) }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.sample_show_boxes),
+            style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+            color = c.text,
+            maxLines = 1,
+        )
     }
 }
 

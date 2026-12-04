@@ -150,7 +150,7 @@ class OnDeviceTranslationEngineTest {
     @Test
     fun partialFolderIsNotInstalled() {
         val context = RuntimeEnvironment.getApplication()
-        val dir = File(context.filesDir, "bergamot/ja-en/tiny")
+        val dir = File(context.filesDir, "bergamot/ja-en/base-memory")
         dir.mkdirs()
         File(dir, "model.jaen.bin").writeText("m")
         val models = BergamotModelManager(context)
@@ -188,7 +188,7 @@ class OnDeviceTranslationEngineTest {
     }
 
     private fun installJaEn(context: android.content.Context) {
-        val dir = File(context.filesDir, "bergamot/ja-en/tiny")
+        val dir = File(context.filesDir, "bergamot/ja-en/base-memory")
         dir.mkdirs()
         File(dir, "model.jaen.bin").writeText("m")
         File(dir, "lex.jaen.bin").writeText("l")

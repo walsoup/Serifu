@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- UI pass: copy owned by SettingsScreens.kt. Shared strings in strings.xml
+         and strings_settings.xml stay untouched so other slices keep working. -->
+
+    <string name="pass_source_language">Source language</string>
+    <string name="pass_behavior_title">Behavior</string>
+    <string name="pass_downloading_badge">Downloading</string>
+    <string name="pass_needed_badge">Needed</string>
+    <string name="pass_unavailable_badge">Unavailable</string>
+    <string name="pass_fallback_active_ready">Active fallback: ML Kit ready</string>
+
+    <!-- Live Bergamot progress, one total: "12 / 52 MB · 23%" -->
+    <string name="pass_progress_bytes">%1$d / %2$d MB · %3$d%%</string>
+
+    <!-- Downloaded-models storage summary: "~112 MB total · 1 Bergamot, 2 ML Kit" -->
+    <string name="pass_storage_summary">~%1$d MB total · %2$s</string>
+    <string name="pass_storage_both">%1$d Bergamot, %2$d ML Kit</string>
+    <string name="pass_storage_bergamot">%1$d Bergamot</string>
+    <string name="pass_storage_mlkit">%1$d ML Kit</string>
+
+    <!-- One-shot cellular confirm for a download started off Wi-Fi -->
+    <string name="pass_cellular_title">Download over cellular? (%1$d MB)</string>
+    <string name="pass_cellular_body">Wi-Fi only is on. This one download uses mobile data</string>
+
+    <!-- Stronger warning when deleting the active model -->
+    <string name="pass_delete_active_title">Delete the active model?</string>
+    <string name="pass_delete_active_body">Serifu falls back to ML Kit for %1$s → %2$s until you download it again</string>
+    <string name="pass_delete_active_mlkit_body">Serifu needs %1$s for %2$s → %3$s. You will need to download it again before translating offline</string>
+
+    <!-- Engine mode segmented descriptions, shown inside every option -->
+    <string name="pass_mode_ondevice_desc">Offline on this phone</string>
+    <string name="pass_mode_progressive_desc">Offline first, then AI</string>
+    <string name="pass_mode_aionly_desc">Waits for the AI reply</string>
+    <string name="pass_engine_saved_caption">Saved · %1$s → %2$s ready on %3$s</string>
+    <string name="pass_engine_missing_model_caption">Saved · %1$s → %2$s model not downloaded yet</string>
+    <string name="pass_engine_missing_key_caption">Saved · API key required for %1$s</string>
+    <string name="pass_engine_ai_engine">AI</string>
+    <string name="pass_engine_hybrid_engine">%1$s + AI</string>
+
+    <!-- On-device trade-off sub-labels -->
+    <string name="pass_bergamot_tradeoff">Better quality · bigger download</string>
+    <string name="pass_mlkit_tradeoff">Faster · smaller download</string>
+
+    <!-- AI provider -->
+    <string name="pass_api_key_required">API key required</string>
+    <string name="pass_key_placeholder_cloud">sk-…</string>
+    <string name="pass_key_placeholder_local">No key needed for local models</string>
+    <string name="pass_test_connection">Test connection</string>
+    <string name="pass_probe_testing">Testing…</string>
+    <string name="pass_probe_connected">Connected</string>
+    <string name="pass_probe_http_failed">Connection failed · HTTP %1$d</string>
+    <string name="pass_probe_failed">Connection failed</string>
+    <string name="pass_reasoning_desc">Lower reasoning speeds up translation. If unsupported, Serifu falls back automatically</string>
+
+    <!-- Behavior readouts and endpoints -->
+    <string name="pass_ms_value">%1$d ms</string>
+    <string name="pass_pct_value">%1$d%%</string>
+    <string name="pass_settle_subtitle">Delay after scrolling stops</string>
+    <string name="pass_skip_latin_subtitle">Skip bubbles already in English or A to Z text</string>
+    <string name="pass_honorifics_subtitle">Japanese only · applies to AI and supported offline pairs</string>
+
+    <!-- Lettering previews -->
+    <string name="pass_lettering_small">Almost there…</string>
+    <string name="pass_lettering_large">Watch out!</string>
+    <string name="pass_sfx_sample">BOOM</string>
+    <string name="pass_sfx_explainer">Compact keeps tags small, Cover fills the art</string>
+    <string name="pass_patrick_note">Patrick Hand reads more clearly in sentence case</string>
+    <string name="pass_reset">Reset</string>
+</resources>
