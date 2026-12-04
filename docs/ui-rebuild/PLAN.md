@@ -9,7 +9,9 @@ untouched until Wal approves a merge after visual review.
 Keep the identity, remove the friction:
 
 - Keep the dark warm palette, red seal, big native-script type, hairlines.
-  Keep Linen (`linen/`) as the design system; extend it rather than forking.
+  Hanko lives in `ui/design/` and is bridged to Linen v2 (`linen/`) through
+  `SerifuDialect`. Do not fork Hanko back into Botanical, and do not overwrite
+  `ui/design/` or `SerifuDialect` when syncing `:linen`. See `ui/design/DIALECT.md`.
 - One visual language across app and overlay. The HUD is rebuilt from the
   same tokens as the app (dark surface, red accent) instead of cream paper.
 - Home answers, in order: **is it working? what do I do next? what is it
@@ -33,8 +35,11 @@ Keep the identity, remove the friction:
    data loss or reset for installed users.
 3. No new network calls in the default on-device path. Privacy copy in
    onboarding/About must stay true.
-4. Use `Serifu.colors` / `Serifu.type` tokens and Linen components. No new
-   ad-hoc colors, no cream+serif "AI template" look, no decorative chips,
+4. Use `Serifu.colors` / `Serifu.type` for screens. `SerifuTheme` supplies
+   `SerifuDialect` to Linen v2 so shared Linen widgets (the book-reader
+   snackbar included) use Hanko, not Botanical. Do not restyle Hanko
+   components in `ui/design/` into Linen's default skin. No new ad-hoc
+   colors, no cream+serif "AI template" look, no decorative chips,
    fake badges or pill-everything.
 5. Keep copy tone: short, plain, confident. Preserve good existing strings;
    rewrite jargon. British "Licences" stays.

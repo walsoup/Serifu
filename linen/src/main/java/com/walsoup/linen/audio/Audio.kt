@@ -1,24 +1,25 @@
-package com.walsoup.linen
+package com.walsoup.linen.audio
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,12 +32,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.walsoup.linen.Hairline
+import com.walsoup.linen.Linen
+import com.walsoup.linen.LinenDimens
 import kotlin.math.abs
 
-/** `mm:ss`, always monospace in the UI. */
+/** `mm:ss`. Draw it with a `mono*` style. */
 fun formatClock(ms: Long): String {
     val totalSec = (ms / 1000).coerceAtLeast(0)
     return "${(totalSec / 60).twoDigits()}:${(totalSec % 60).twoDigits()}"
@@ -45,11 +51,51 @@ fun formatClock(ms: Long): String {
 internal fun Long.twoDigits(): String = toString().padStart(2, '0')
 
 /**
- * Thumb-zone dock: status dot and monospace timer, level meter, 44dp pill button.
- * Use it instead of a large round record button.
- *
- * [elapsedMs] and [level] are lambdas so per-frame values only redraw the timer and
- * meter: `val ms by recorder.elapsed.collectAsState()` then `elapsedMs = { ms }`.
+ * Pill button for record and stop. Idle uses the accent container.
+ * Live uses danger. It is not a circular FAB.
+ */
+@Composable
+fun RecordButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    recording: Boolean = false,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+) {
+    val c = Linen.colors
+    val shape = RoundedCornerShape(Linen.shapes.pill)
+    val bg = when {
+        !enabled -> c.surfaceMuted
+        recording -> c.danger
+        else -> c.accentContainer
+    }
+    val fg = when {
+        !enabled -> c.inkSubtle
+        recording -> c.onDanger
+        else -> c.accent
+    }
+    Row(
+        modifier = modifier
+            .heightIn(min = LinenDimens.TouchTarget)
+            .clip(shape)
+            .background(bg)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(PaddingValues(horizontal = 18.dp)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(text, style = Linen.type.label, color = fg, maxLines = 1, softWrap = false)
+    }
+}
+
+/**
+ * Thumb-zone dock for an app that actually records: status dot, mono timer, level meter, pill button.
+ * [elapsedMs] and [level] are lambdas so per-frame values only redraw the timer and meter.
  */
 @Composable
 fun RecordDock(
@@ -62,7 +108,7 @@ fun RecordDock(
     icon: ImageVector? = null,
 ) {
     val c = Linen.colors
-    val shape = RoundedCornerShape(LinenDimens.DockRadius)
+    val shape = RoundedCornerShape(Linen.shapes.pill)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -70,49 +116,45 @@ fun RecordDock(
             .height(LinenDimens.DockHeight)
             .clip(shape)
             .background(c.surface)
-            .border(1.dp, c.hairline, shape)
+            .border(LinenDimens.Hairline, c.hairline, shape)
             .padding(start = 20.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        DockTimer(elapsedMs, isRecording)
-        LevelMeter(level, isRecording)
-        Button(
-            onClick = onRecord,
-            shape = RoundedCornerShape(LinenDimens.TouchTarget / 2),
-            contentPadding = PaddingValues(horizontal = 18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = c.container, contentColor = c.primary),
-            modifier = Modifier.height(LinenDimens.TouchTarget),
-        ) {
-            if (icon != null) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(7.dp))
-            }
-            Text(label, style = Linen.type.label, maxLines = 1, softWrap = false)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(if (isRecording) c.danger else c.hairline)
+            )
+            Spacer(Modifier.width(9.dp))
+            Text(
+                if (isRecording) formatClock(elapsedMs()) else "00:00",
+                style = Linen.type.monoDock,
+                color = c.ink,
+            )
         }
-    }
-}
-
-@Composable
-private fun DockTimer(elapsedMs: () -> Long, isRecording: Boolean) {
-    val c = Linen.colors
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(9.dp)
-                .clip(CircleShape)
-                .background(if (isRecording) c.rec else c.inactive)
+        LevelMeter(level, isRecording)
+        RecordButton(
+            text = label,
+            onClick = onRecord,
+            recording = isRecording,
+            icon = icon,
         )
-        Spacer(Modifier.width(9.dp))
-        Text(if (isRecording) formatClock(elapsedMs()) else "00:00", style = Linen.type.monoDock, color = c.text)
     }
 }
 
 /** Vertical bars driven by a 0..1 input level, tallest in the middle. */
 @Composable
-fun LevelMeter(level: () -> Float, active: Boolean, modifier: Modifier = Modifier, bars: Int = 5) {
+fun LevelMeter(
+    level: () -> Float,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    bars: Int = 5,
+) {
     val c = Linen.colors
-    val amplitude = level()
+    val amplitude = level().coerceIn(0f, 1f)
     Row(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -129,23 +171,22 @@ fun LevelMeter(level: () -> Float, active: Boolean, modifier: Modifier = Modifie
                     .width(3.dp)
                     .height(height)
                     .clip(RoundedCornerShape(1.5.dp))
-                    .background(if (active) c.primary else c.inactive)
+                    .background(if (active) c.accent else c.hairline)
             )
         }
     }
 }
 
 /**
- * Bar waveform: 3dp bars, 2dp gaps. [levels] are 0..1 and get resampled to the width,
- * or, with [alignEnd], show the newest values on the right (live input).
- * Bars before [progress] (0..1) use [playedColor].
+ * 3dp bars, 2dp gaps. [levels] are 0..1.
+ * [alignEnd] keeps the newest sample on the right. Bars before [progress] use [playedColor].
  */
 @Composable
 fun Waveform(
     levels: List<Float>,
     modifier: Modifier = Modifier,
-    color: Color = Linen.colors.inactive,
-    playedColor: Color = Linen.colors.primary,
+    color: Color = Linen.colors.hairline,
+    playedColor: Color = Linen.colors.accent,
     progress: Float = 0f,
     alignEnd: Boolean = false,
 ) {
@@ -175,5 +216,48 @@ fun Waveform(
                 cornerRadius = CornerRadius(barW / 2f),
             )
         }
+    }
+}
+
+/** Numbered timed row: `01  Title / subtitle  00:42`. For lists of recordings, not generic content. */
+@Composable
+fun TrackRow(
+    index: Int,
+    title: String,
+    subtitle: String,
+    durationMs: Long,
+    highlighted: Boolean = false,
+    showHairline: Boolean = true,
+    onClick: (() -> Unit)? = null,
+) {
+    val c = Linen.colors
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = LinenDimens.RowMinHeight)
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = index.toLong().twoDigits(),
+                style = Linen.type.monoTiny,
+                color = c.inkSubtle,
+                modifier = Modifier.width(30.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = if (highlighted) Linen.type.label else Linen.type.body,
+                    color = if (highlighted) c.accent else c.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(subtitle, style = Linen.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(formatClock(durationMs), style = Linen.type.monoSmall, color = c.inkMuted)
+        }
+        if (showHairline) Hairline()
     }
 }
