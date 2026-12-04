@@ -25,6 +25,9 @@ screens/
 # Temporary files
 .tmp*
 
-# Local review reports
+# Local review reports and working notes. README.md, DIALECT.md, and the
+# screenshots under docs/ stay tracked.
 docs/reviews/
+docs/**/*.md
+skills-lock.json
 
