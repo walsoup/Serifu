@@ -199,7 +199,7 @@ private fun BookPageItem(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(12.dp)
-                    .clip(RoundedCornerShape(LinenDimens.PillRadius))
+                    .clip(RoundedCornerShape(10.dp)) // was LinenDimens.PillRadius
                     .background(c.primary)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             )

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Text
@@ -16,16 +17,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import java.util.Locale
 
 /**
- * Top row for secondary screens: back button, optional title, trailing actions.
- * Main screens use [PageHeader] instead.
+ * Top of a secondary screen. Main screens use [PageHeader].
+ * [onBack] null omits the back control (a root tab, a sheet).
  */
 @Composable
 fun TopBar(
@@ -47,14 +44,14 @@ fun TopBar(
                 contentDescription = "Back",
                 onClick = onBack,
                 container = Color.Transparent,
-                tint = c.text,
+                tint = c.ink,
             )
         }
         if (title != null) {
             Text(
                 text = title,
                 style = Linen.type.title,
-                color = c.text,
+                color = c.ink,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -68,77 +65,87 @@ fun TopBar(
     }
 }
 
-/** 1dp rule. Sections are separated by hairlines, never by cards or shadows. */
+/** 1dp rule. Sections are separated by hairlines, not by cards or shadows. */
 @Composable
 fun Hairline(modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxWidth()
-            .height(1.dp)
+            .height(LinenDimens.Hairline)
             .background(Linen.colors.hairline)
     )
 }
 
-/** Display-size title ending in a primary-colored period: "Ditto." */
+/**
+ * Display title. No trailing mark unless the app passes one.
+ * A colored period is not part of Linen.
+ */
 @Composable
-fun Wordmark(text: String, modifier: Modifier = Modifier) {
-    val c = Linen.colors
-    Text(
-        text = buildAnnotatedString {
-            append(text)
-            withStyle(SpanStyle(color = c.primary)) { append(".") }
-        },
-        style = Linen.type.display,
-        color = c.text,
-        modifier = modifier,
-    )
+fun Wordmark(
+    text: String,
+    modifier: Modifier = Modifier,
+    mark: (@Composable () -> Unit)? = null,
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = Linen.type.display, color = Linen.colors.ink)
+        if (mark != null) {
+            Spacer(Modifier.size(8.dp))
+            mark()
+        }
+    }
 }
 
-/** Top of a screen: uppercase overline (often the date), wordmark, optional lede, hairline. */
+/** Top of a main screen: tracked overline, wordmark, optional lede, hairline. */
 @Composable
-fun PageHeader(overline: String, title: String, lede: String? = null) {
+fun PageHeader(
+    overline: String,
+    title: String,
+    lede: String? = null,
+    mark: (@Composable () -> Unit)? = null,
+) {
     val c = Linen.colors
     Column(Modifier.padding(top = 16.dp)) {
-        Text(overline.uppercase(Locale.ROOT), style = Linen.type.overline, color = c.textSecondary)
+        Text(overline.uppercase(), style = Linen.type.overline, color = c.inkMuted)
         Spacer(Modifier.height(6.dp))
-        Wordmark(title)
+        Wordmark(title, mark = mark)
         if (lede != null) {
             Spacer(Modifier.height(6.dp))
-            Text(lede, style = Linen.type.bodySecondary, color = c.textSecondary)
+            Text(lede, style = Linen.type.bodySecondary, color = c.inkMuted)
         }
         Spacer(Modifier.height(18.dp))
         Hairline()
     }
 }
 
+/** Uppercase tracked label that opens a section. */
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
-        text = text,
-        style = Linen.type.title,
-        color = Linen.colors.text,
-        modifier = modifier.padding(top = 28.dp, bottom = 4.dp),
+        text = text.uppercase(),
+        style = Linen.type.overline,
+        color = Linen.colors.inkMuted,
+        modifier = modifier.padding(top = 28.dp, bottom = 8.dp),
     )
 }
 
-/** Small uppercase label above a group of rows, e.g. a day in a list. */
+/** Smaller uppercase label above a group of rows. */
 @Composable
 fun GroupLabel(text: String, modifier: Modifier = Modifier) {
     Text(
-        text = text.uppercase(Locale.ROOT),
+        text = text.uppercase(),
         style = Linen.type.overline,
-        color = Linen.colors.muted,
+        color = Linen.colors.inkSubtle,
         modifier = modifier.padding(top = 20.dp, bottom = 2.dp),
     )
 }
 
-/** One line of secondary text that says what's missing and how to fill it. */
+/** One line that says what is missing and how to fill it. */
 @Composable
 fun EmptyState(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = Linen.type.bodySecondary,
-        color = Linen.colors.textSecondary,
+        color = Linen.colors.inkMuted,
         modifier = modifier.padding(vertical = 16.dp),
     )
 }

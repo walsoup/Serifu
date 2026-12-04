@@ -9,6 +9,8 @@ import app.walsoup.serifu.R
 import app.walsoup.serifu.ui.design.DarkPalette
 import app.walsoup.serifu.ui.design.LightPalette
 import app.walsoup.serifu.ui.design.LocalSerifuPalette
+import app.walsoup.serifu.ui.design.SerifuDialect
+import com.walsoup.linen.LinenTheme
 
 val DelaGothicOne = FontFamily(Font(R.font.dela_gothic_one_regular))
 
@@ -21,8 +23,10 @@ fun SerifuTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(
-        LocalSerifuPalette provides if (darkTheme) DarkPalette else LightPalette,
-        content = content,
-    )
+    LinenTheme(dialect = SerifuDialect, darkTheme = darkTheme) {
+        CompositionLocalProvider(
+            LocalSerifuPalette provides if (darkTheme) DarkPalette else LightPalette,
+            content = content,
+        )
+    }
 }
