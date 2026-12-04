@@ -48,7 +48,7 @@ The rest of the settings sit on the home screen, under the trigger.
 
 <img src="docs/engine.png" width="360" alt="Engine settings, on-device or API">
 
-<img src="docs/about.png" width="360" alt="About, with the app icon beside the name">
+<img src="docs/about.png" width="360" alt="About screen with the app icon beside the name">
 
 ## First launch
 
@@ -74,6 +74,43 @@ Three Gradle modules: `:core` (plain Kotlin, no Android imports), `:app` (the ph
 - **Translation** lives behind `TranslationEngine` in `:core`. On-device defaults to Bergamot (`:bergamot` NDK module + Mozilla model packs) with ML Kit as the lightweight fallback; Bergamot falls back to ML Kit until its pair is downloaded. The optional cloud backend posts the page's bubbles to your endpoint and keeps those replies in an in-memory cache for the session.
 - **Page flow** is one pipeline: split the page, cluster the bubbles, OCR, translate, letter. The accessibility service and the sample page both run it.
 - **The reading loop** is a reducer. Accessibility callbacks become events; the reducer returns the next state plus effects like capture, process, show page, or move the pill.
+
+```mermaid
+flowchart LR
+    subgraph Phone[":app — Android"]
+        A11y["SerifuAccessibilityService<br/>capture + events"]
+        Pill["FloatingControlPillView / HudView"]
+        Pipe["PagePipeline / TranslationCoordinator"]
+        OCR["OcrEngine — ML Kit"]
+        Letter["LetteringRenderer / OverlayManager"]
+        UI["Compose UI — home, settings, test page"]
+        A11y -->|screenshot| Pipe
+        Pill -->|tap / trigger| Pipe
+        Pipe --> OCR
+        Pipe --> Letter
+        UI --> Pipe
+    end
+    subgraph Core[":core — pure Kotlin"]
+        Cluster["vision: bubble clustering"]
+        Trans["translate: TranslationEngine"]
+        Layout["layout + geometry"]
+        Pipe --> Cluster
+        Cluster --> Trans
+        Trans --> Layout
+        Layout --> Letter
+    end
+    subgraph Engines["Translation engines"]
+        MLKit["MlKitTranslationEngine"]
+        Berg["BergamotTranslationEngine<br/>:bergamot NDK + model packs"]
+        Remote["RemoteAiTranslationEngine<br/>OpenAI-compatible API"]
+        Trans --> MLKit
+        Trans --> Berg
+        Trans --> Remote
+    end
+    Linen[":linen — design system"] --> UI
+```
+
+Demo status: kept existing screenshots in `docs/` (home, settings, engine, HUD, sample, translated) and added the diagram above. A fresh capture needs an Android emulator or device (`needs-android-emulator`).
 
 ## Tests
 

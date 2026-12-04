@@ -13,6 +13,8 @@ captures/
 
 # Release signing. The keystore and .env never belong in git.
 .env
+*.jks
+*.keystore
 signing/
 screens/
 
