@@ -17,6 +17,8 @@ import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 
 enum class UnavailableReason {
@@ -32,8 +34,22 @@ class TranslationUnavailable(
 ) : RuntimeException(languageName)
 
 /**
+ * On-device translator seam so unit tests can script download and translate
+ * without a model pack. Production uses [MlKitTranslationEngine]'s ML Kit client.
+ */
+internal interface TranslateSession {
+    suspend fun downloadModelIfNeeded(requireWifi: Boolean)
+    suspend fun translate(text: String): String
+    fun close()
+}
+
+/**
  * On-device ML Kit translation. Tasks cannot be cancelled; callers drop stale generations.
  * Sound effects are romanized instead of translated, because ML Kit turns them into noise.
+ *
+ * A slot is model-verified only after translate succeeds. A later failure clears that flag,
+ * downloads the pack again, and retries once. A second failure throws [TranslationUnavailable]
+ * instead of handing back the source line.
  */
 class MlKitTranslationEngine(
     private val cache: TranslationCache = TranslationCache(),
@@ -41,6 +57,18 @@ class MlKitTranslationEngine(
     private val isOnUnmeteredNetwork: () -> Boolean = { true },
     private val clock: () -> Long = SystemClock::uptimeMillis,
 ) : TranslationEngine {
+    private var sessionFactory: ((SourceLanguage, String) -> TranslateSession)? = null
+
+    internal constructor(
+        cache: TranslationCache = TranslationCache(),
+        wifiOnly: () -> Boolean = { true },
+        isOnUnmeteredNetwork: () -> Boolean = { true },
+        clock: () -> Long = SystemClock::uptimeMillis,
+        sessions: (SourceLanguage, String) -> TranslateSession,
+    ) : this(cache, wifiOnly, isOnUnmeteredNetwork, clock) {
+        sessionFactory = sessions
+    }
+
     private val slots = HashMap<String, Slot>()
 
     override val id: EngineId = EngineId.MLKIT
@@ -73,34 +101,14 @@ class MlKitTranslationEngine(
         }
         if (pending.isNotEmpty()) {
             val slot = client(request.source, request.target)
-            val conditions = DownloadConditions.Builder().apply {
-                if (wifiOnly()) requireWifi()
-            }.build()
-            android.util.Log.d(
-                "MlKitTranslate",
-                "download ${request.source.tag}->${request.target} wifiOnly=${wifiOnly()}",
-            )
-            try {
-                kotlinx.coroutines.withTimeout(Tuning.MLKIT_DOWNLOAD_TIMEOUT_MS) {
-                    slot.translator.downloadModelIfNeeded(conditions).await()
-                }
-            } catch (timedOut: kotlinx.coroutines.TimeoutCancellationException) {
-                android.util.Log.w(
-                    "MlKitTranslate",
-                    "download timed out after ${Tuning.MLKIT_DOWNLOAD_TIMEOUT_MS}ms " +
-                        "(${request.source.tag}, wifiOnly=${wifiOnly()})",
-                )
-                throw TranslationUnavailable(request.source.englishName, failureReason(timedOut = true))
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (t: Throwable) {
-                android.util.Log.e("MlKitTranslate", "downloadModelIfNeeded failed", t)
-                throw TranslationUnavailable(request.source.englishName, failureReason(timedOut = false))
-            }
-            val pageStarted = clock()
             val fresh = ArrayList<Attempt>(pending.size)
-            for (bubble in pending) {
-                fresh.add(translateBubble(slot, bubble, pageStarted))
+            slot.gate.withLock {
+                // Verified means a previous translate succeeded, so the pack is already loaded.
+                if (!slot.modelVerified) downloadModel(slot, request)
+                val pageStarted = clock()
+                for (bubble in pending) {
+                    fresh.add(translateOrRecover(slot, request, bubble, pageStarted))
+                }
             }
             for (attempt in fresh) {
                 if (attempt.text.isEmpty()) continue
@@ -114,7 +122,7 @@ class MlKitTranslationEngine(
     }
 
     override fun close() {
-        slots.values.forEach { it.translator.close() }
+        slots.values.forEach { it.session.close() }
         slots.clear()
     }
 
@@ -125,7 +133,62 @@ class MlKitTranslationEngine(
 
     private fun evictIdle(now: Long) {
         val stale = slots.filterValues { now - it.usedAt >= Tuning.TRANSLATOR_IDLE_MS }.keys
-        for (key in stale) slots.remove(key)?.translator?.close()
+        for (key in stale) slots.remove(key)?.session?.close()
+    }
+
+    private suspend fun downloadModel(slot: Slot, request: PageTranslationRequest) {
+        val requireWifi = wifiOnly()
+        android.util.Log.d(
+            "MlKitTranslate",
+            "download ${request.source.tag}->${request.target} wifiOnly=$requireWifi",
+        )
+        try {
+            kotlinx.coroutines.withTimeout(Tuning.MLKIT_DOWNLOAD_TIMEOUT_MS) {
+                slot.session.downloadModelIfNeeded(requireWifi)
+            }
+        } catch (timedOut: kotlinx.coroutines.TimeoutCancellationException) {
+            android.util.Log.w(
+                "MlKitTranslate",
+                "download timed out after ${Tuning.MLKIT_DOWNLOAD_TIMEOUT_MS}ms " +
+                    "(${request.source.tag}, wifiOnly=$requireWifi)",
+            )
+            throw TranslationUnavailable(request.source.englishName, failureReason(timedOut = true))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            android.util.Log.e("MlKitTranslate", "downloadModelIfNeeded failed", t)
+            throw TranslationUnavailable(request.source.englishName, failureReason(timedOut = false))
+        }
+    }
+
+    /**
+     * One translate failure clears [Slot.modelVerified] and rechecks the pack.
+     * The retry gets a fresh cold budget. A second failure is [TranslationUnavailable].
+     */
+    private suspend fun translateOrRecover(
+        slot: Slot,
+        request: PageTranslationRequest,
+        bubble: app.serifu.core.translate.BubbleText,
+        pageStarted: Long,
+    ): Attempt {
+        try {
+            return translateBubble(slot, bubble, pageStarted)
+        } catch (failed: TranslationFailed) {
+            slot.modelVerified = false
+            android.util.Log.w(
+                "MlKitTranslate",
+                "clearing verified model after translate failure; rechecking pack",
+                failed,
+            )
+            downloadModel(slot, request)
+            try {
+                return translateBubble(slot, bubble, clock())
+            } catch (again: TranslationFailed) {
+                slot.modelVerified = false
+                android.util.Log.w("MlKitTranslate", "translation failed after model recheck", again)
+                throw TranslationUnavailable(request.source.englishName, UnavailableReason.MISSING_PACK)
+            }
+        }
     }
 
     private suspend fun translateBubble(
@@ -133,14 +196,14 @@ class MlKitTranslationEngine(
         bubble: app.serifu.core.translate.BubbleText,
         pageStarted: Long,
     ): Attempt {
-        if (!slot.warm && clock() - pageStarted >= Tuning.MLKIT_PAGE_COLD_TIMEOUT_MS) {
+        if (!slot.modelVerified && clock() - pageStarted >= Tuning.MLKIT_PAGE_COLD_TIMEOUT_MS) {
             android.util.Log.w("MlKitTranslate", "page cold budget spent; leaving [${bubble.id}] untranslated")
             return Attempt(bubble.id, bubble.text, cacheable = false)
         }
-        val budget = if (slot.warm) Tuning.MLKIT_TRANSLATE_TIMEOUT_MS else Tuning.MLKIT_TRANSLATE_COLD_TIMEOUT_MS
+        val budget = if (slot.modelVerified) Tuning.MLKIT_TRANSLATE_TIMEOUT_MS else Tuning.MLKIT_TRANSLATE_COLD_TIMEOUT_MS
         return try {
             val text = kotlinx.coroutines.withTimeoutOrNull(budget) {
-                slot.translator.translate(bubble.text).await().trim()
+                slot.session.translate(bubble.text).trim()
             }
             if (text == null) {
                 if (app.walsoup.serifu.BuildConfig.DEBUG) {
@@ -153,7 +216,7 @@ class MlKitTranslationEngine(
                 }
                 Attempt(bubble.id, bubble.text, cacheable = false)
             } else {
-                slot.warm = true
+                slot.modelVerified = true
                 slot.usedAt = clock()
                 if (app.walsoup.serifu.BuildConfig.DEBUG) {
                     android.util.Log.d("MlKitTranslate", "Translated [${bubble.id}]: '${bubble.text}' -> '$text'")
@@ -165,12 +228,13 @@ class MlKitTranslationEngine(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
+            slot.modelVerified = false
             if (app.walsoup.serifu.BuildConfig.DEBUG) {
                 android.util.Log.w("MlKitTranslate", "Failed translating bubble ${bubble.id}: '${bubble.text}'", t)
             } else {
                 android.util.Log.w("MlKitTranslate", "Failed translating bubble ${bubble.id}", t)
             }
-            Attempt(bubble.id, bubble.text, cacheable = false)
+            throw TranslationFailed(t)
         }
     }
 
@@ -181,14 +245,19 @@ class MlKitTranslationEngine(
             existing.usedAt = clock()
             return existing
         }
-        val options = TranslatorOptions.Builder()
-            .setSourceLanguage(languageCode(source))
-            .setTargetLanguage(targetCode(target))
-            .build()
-        val created = Slot(Translation.getClient(options), clock())
+        val created = Slot(openSession(source, target), clock())
         slots[key] = created
         return created
     }
+
+    private fun openSession(source: SourceLanguage, target: String): TranslateSession {
+        val factory = sessionFactory
+        if (factory != null) return factory(source, target)
+        return openMlKit(source, target)
+    }
+
+    private fun openMlKit(source: SourceLanguage, target: String): TranslateSession =
+        MlKitSession(languageCode(source), targetCode(target))
 
     private fun cacheKey(request: PageTranslationRequest, text: String): String =
         "${request.source.tag}|$text"
@@ -199,7 +268,39 @@ class MlKitTranslationEngine(
     private fun targetCode(tag: String): String =
         TranslateLanguage.fromLanguageTag(tag) ?: TranslateLanguage.ENGLISH
 
-    private class Slot(val translator: Translator, var usedAt: Long, var warm: Boolean = false)
+    private class Slot(
+        val session: TranslateSession,
+        @Volatile var usedAt: Long,
+        @Volatile var modelVerified: Boolean = false,
+        val gate: Mutex = Mutex(),
+    )
 
     private class Attempt(val id: Int, val text: String, val cacheable: Boolean)
+
+    private class TranslationFailed(cause: Throwable) : RuntimeException(cause)
+
+    private class MlKitSession(
+        source: String,
+        target: String,
+    ) : TranslateSession {
+        private val translator: Translator = Translation.getClient(
+            TranslatorOptions.Builder()
+                .setSourceLanguage(source)
+                .setTargetLanguage(target)
+                .build(),
+        )
+
+        override suspend fun downloadModelIfNeeded(requireWifi: Boolean) {
+            val conditions = DownloadConditions.Builder().apply {
+                if (requireWifi) requireWifi()
+            }.build()
+            translator.downloadModelIfNeeded(conditions).await()
+        }
+
+        override suspend fun translate(text: String): String = translator.translate(text).await()
+
+        override fun close() {
+            translator.close()
+        }
+    }
 }

@@ -6,17 +6,14 @@ import android.graphics.ColorSpace
 import android.hardware.HardwareBuffer
 import app.serifu.core.Tuning
 import app.serifu.core.geometry.IntRect
-import app.serifu.core.image.LumaImage
+import app.serifu.core.image.BoxPyramid
 import app.serifu.core.image.LumaMath
 import app.serifu.core.image.PillMask
 
 data class VerticalInsets(val top: Int, val bottom: Int)
 
-class LumaPyramid(
-    val full: LumaImage,
-    val quarter: LumaImage,
-    val tiny: LumaImage,
-)
+/** [BoxPyramid] as the capture carrier. :core stays Android-free; this name stays for :app call sites. */
+typealias LumaPyramid = BoxPyramid
 
 class CapturedFrame(
     val bitmap: Bitmap,
@@ -42,6 +39,7 @@ class CapturedFrame(
 /**
  * Turns a hardware screenshot into a software bitmap, masks the pill, and builds the luma pyramid.
  * Byte arrays are reused only after the frame that owned them has been recycled, so two live frames never alias.
+ * Quarter and tiny sum buffers return to the pool as soon as the pyramid is built.
  */
 class FrameConverter {
     private val poolLock = Any()
@@ -49,6 +47,8 @@ class FrameConverter {
     private val spareFull = ArrayDeque<ByteArray>()
     private val spareQuarter = ArrayDeque<ByteArray>()
     private val spareTiny = ArrayDeque<ByteArray>()
+    private val spareQuarterSums = ArrayDeque<IntArray>()
+    private val spareTinySums = ArrayDeque<IntArray>()
 
     fun convert(
         hardwareBuffer: HardwareBuffer,
@@ -82,22 +82,33 @@ class FrameConverter {
                 software.setPixels(pixels, pill.top * width + pill.left, width, pill.left, pill.top, pill.width, pill.height)
             }
         }
-        val quarter = LumaMath.boxDownsample(pixels, width, height, Tuning.LUMA_PYRAMID_QUARTER, rent(spareQuarter, width / 4, height / 4))
-        val tiny = LumaMath.boxDownsample(
-            pixels,
-            width,
-            height,
-            Tuning.LUMA_PYRAMID_TINY,
-            rent(spareTiny, width / Tuning.LUMA_PYRAMID_TINY, height / Tuning.LUMA_PYRAMID_TINY),
-        )
-        val full = LumaMath.boxDownsample(pixels, width, height, 1, rent(spareFull, width, height))
+        val quarterW = LumaMath.downsampledSide(width, Tuning.LUMA_PYRAMID_QUARTER)
+        val quarterH = LumaMath.downsampledSide(height, Tuning.LUMA_PYRAMID_QUARTER)
+        val tinyW = LumaMath.downsampledSide(width, Tuning.LUMA_PYRAMID_TINY)
+        val tinyH = LumaMath.downsampledSide(height, Tuning.LUMA_PYRAMID_TINY)
+        val quarterSums = rentInts(spareQuarterSums, quarterW, quarterH)
+        val tinySums = rentInts(spareTinySums, tinyW, tinyH)
+        val pyramid = try {
+            LumaMath.boxPyramid(
+                pixels,
+                width,
+                height,
+                reuseFull = rent(spareFull, width, height),
+                reuseQuarter = rent(spareQuarter, quarterW, quarterH),
+                reuseTiny = rent(spareTiny, tinyW, tinyH),
+                reuseQuarterSums = quarterSums,
+                reuseTinySums = tinySums,
+            )
+        } finally {
+            recycleInts(quarterSums, tinySums)
+        }
         return CapturedFrame(
             bitmap = software,
-            luma = LumaPyramid(full, quarter, tiny),
+            luma = pyramid,
             rotation = rotation,
             systemBars = systemBars,
             timestampUptime = timestampUptime,
-            secureBlack = LumaMath.isSecureBlack(quarter),
+            secureBlack = LumaMath.isSecureBlack(pyramid.quarter),
             onRecycle = ::recycleBuffers,
         )
     }
@@ -114,8 +125,19 @@ class FrameConverter {
         keep(spareTiny, frame.luma.tiny.bytes)
     }
 
-    private fun keep(pool: ArrayDeque<ByteArray>, bytes: ByteArray) {
-        if (pool.none { it === bytes }) pool.addLast(bytes)
+    private fun rentInts(pool: ArrayDeque<IntArray>, width: Int, height: Int): IntArray = synchronized(poolLock) {
+        val size = width * height
+        val spare = pool.removeFirstOrNull()
+        if (spare != null && spare.size == size) spare else IntArray(size)
+    }
+
+    private fun recycleInts(quarterSums: IntArray, tinySums: IntArray) = synchronized(poolLock) {
+        keep(spareQuarterSums, quarterSums)
+        keep(spareTinySums, tinySums)
+    }
+
+    private fun <T> keep(pool: ArrayDeque<T>, item: T) {
+        if (pool.none { it === item }) pool.addLast(item)
         while (pool.size > 1) pool.removeFirst()
     }
 
@@ -132,5 +154,7 @@ class FrameConverter {
         spareFull.clear()
         spareQuarter.clear()
         spareTiny.clear()
+        spareQuarterSums.clear()
+        spareTinySums.clear()
     }
 }
