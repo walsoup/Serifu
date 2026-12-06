@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +39,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.walsoup.serifu.R
 import app.walsoup.serifu.book.BookExporter
-import app.walsoup.serifu.book.BookIngestor
+import app.walsoup.serifu.book.BookJob
+import app.walsoup.serifu.book.BookJobStatus
 import app.walsoup.serifu.book.BookJobStore
 import app.walsoup.serifu.ui.design.ActionButton
 import app.walsoup.serifu.ui.design.ActionStyle
@@ -47,9 +50,14 @@ import app.walsoup.serifu.ui.design.TopBar
 import com.walsoup.linen.LinenDimens
 import com.walsoup.linen.LinenSnackbar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+private const val BOOK_PAGE_CONTENT_TYPE = "book-page"
+private const val JOB_POLL_INTERVAL_MS = 1500L
 
 @Composable
 fun BookReaderScreen(
@@ -61,18 +69,46 @@ fun BookReaderScreen(
     val t = Serifu.type
     val scope = rememberCoroutineScope()
     val store = remember(context) { BookJobStore(File(context.filesDir, "books")) }
-    val job = remember(bookId) { store.load(bookId) }
-    val showOriginal = remember { mutableStateMapOf<Int, Boolean>() }
+    val pageCache = remember { PageDisplayCache() }
+    DisposableEffect(pageCache, bookId) {
+        onDispose { pageCache.evictAll() }
+    }
+    val job by produceState<BookJob?>(initialValue = null, bookId, store) {
+        value = withContext(Dispatchers.IO) { store.load(bookId) }
+        // Live translation progress: while the translation service is running
+        // this job, poll its file on Dispatchers.IO. A change in
+        // `completedPages` recomposes the reader and flips finished pages to
+        // their translated files. Terminal jobs cannot advance in the
+        // background, so polling stops instead of spinning for the reader's
+        // whole lifetime.
+        while (isActive) {
+            val current = value
+            if (current != null &&
+                current.status != BookJobStatus.RUNNING &&
+                current.status != BookJobStatus.QUEUED
+            ) {
+                break
+            }
+            delay(JOB_POLL_INTERVAL_MS)
+            val refreshed = withContext(Dispatchers.IO) { store.load(bookId) }
+            if (refreshed != value) value = refreshed
+        }
+    }
+    // Keyed by stable pageName, not list index, so reloads/reorders cannot
+    // mislabel which pages are showing their original.
+    val showOriginal = remember { mutableStateMapOf<String, Boolean>() }
     var snackbarMessage by remember { mutableStateOf<String?>(null) }
     val exportDone = stringResource(R.string.book_export_done)
     val galleryDoneFmt = stringResource(R.string.book_gallery_done)
+    val originalBadge = stringResource(R.string.book_reader_original_badge)
 
     val exportCbzLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/vnd.comicbook+zip"),
     ) { uri ->
-        if (uri == null || job == null) return@rememberLauncherForActivityResult
+        val current = job
+        if (uri == null || current == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { BookExporter.exportCbz(context, job, store, uri) }
+            val ok = withContext(Dispatchers.IO) { BookExporter.exportCbz(context, current, store, uri) }
             if (ok) {
                 snackbarMessage = exportDone
             }
@@ -90,7 +126,10 @@ fun BookReaderScreen(
                 onBack = onBack,
                 title = job?.title ?: stringResource(R.string.book_library_title),
             )
-            if (job != null) {
+            val loaded = job
+            if (loaded != null) {
+                val inDirPath = remember(store, loaded.id) { store.inDir(loaded.id).absolutePath }
+                val outDirPath = remember(store, loaded.id) { store.outDir(loaded.id).absolutePath }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -100,7 +139,7 @@ fun BookReaderScreen(
                 ) {
                     ActionButton(
                         text = stringResource(R.string.book_action_export_cbz),
-                        onClick = { exportCbzLauncher.launch("${job.title}.cbz") },
+                        onClick = { exportCbzLauncher.launch("${loaded.title}.cbz") },
                         style = ActionStyle.Tonal,
                         modifier = Modifier.weight(1f),
                     )
@@ -109,7 +148,7 @@ fun BookReaderScreen(
                         onClick = {
                             scope.launch {
                                 val count = withContext(Dispatchers.IO) {
-                                    BookExporter.saveToGallery(context, job, store)
+                                    BookExporter.saveToGallery(context, loaded, store)
                                 }
                                 snackbarMessage = galleryDoneFmt.format(count)
                             }
@@ -127,17 +166,36 @@ fun BookReaderScreen(
                 Hairline()
 
                 LazyColumn(modifier = Modifier.weight(1f)) {
-                    itemsIndexed(job.pageNames, key = { index, name -> "$index-$name" }) { index, pageName ->
-                        val showingOriginal = showOriginal[index] == true
-                        val outFile = File(store.outDir(job.id), pageName)
-                        val inFile = File(store.inDir(job.id), pageName)
-                        val targetFile = if (!showingOriginal && outFile.exists()) outFile else inFile
+                    itemsIndexed(
+                        items = loaded.pageNames,
+                        key = { _, name -> name },
+                        contentType = { _, _ -> BOOK_PAGE_CONTENT_TYPE },
+                    ) { index, pageName ->
                         BookPageItem(
-                            file = targetFile,
-                            showingOriginal = showingOriginal,
-                            onToggle = { showOriginal[index] = !showingOriginal },
+                            inDirPath = inDirPath,
+                            outDirPath = outDirPath,
+                            pageName = pageName,
+                            showingOriginal = showOriginal[pageName] == true,
+                            // In-memory job state, not a File.exists() check:
+                            // this is what flips a page to its translated file
+                            // when live translation finishes while reading.
+                            translatedAvailable = index in loaded.completedPages,
+                            cache = pageCache,
+                            originalBadge = originalBadge,
+                            onToggle = { showOriginal[pageName] = !(showOriginal[pageName] == true) },
                         )
                     }
+                }
+            } else {
+                // Loading placeholder while produceState loads the job, so
+                // opening the reader does not flash a blank body.
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = c.primary)
                 }
             }
         }
@@ -155,17 +213,40 @@ fun BookReaderScreen(
 
 @Composable
 private fun BookPageItem(
-    file: File,
+    inDirPath: String,
+    outDirPath: String,
+    pageName: String,
     showingOriginal: Boolean,
+    translatedAvailable: Boolean,
+    cache: PageDisplayCache,
+    originalBadge: String,
     onToggle: () -> Unit,
 ) {
     val c = Serifu.colors
     val t = Serifu.type
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = file.absolutePath) {
-        value = withContext(Dispatchers.IO) {
-            if (file.exists()) BookIngestor.decodeSampledBitmap(file, 1600) else null
-        }
+    // File resolution, disk I/O, and decode all happen inside the loader on
+    // Dispatchers.IO. produceState restarts it whenever the toggle or the
+    // live translation state changes, and cancels the stale load when this
+    // item leaves composition or its keys change.
+    val bitmap by produceState<Bitmap?>(
+        initialValue = null,
+        cache,
+        inDirPath,
+        outDirPath,
+        pageName,
+        showingOriginal,
+        translatedAvailable,
+    ) {
+        value = loadPageDisplayBitmap(
+            inDirPath = inDirPath,
+            outDirPath = outDirPath,
+            pageName = pageName,
+            showingOriginal = showingOriginal,
+            translatedAvailable = translatedAvailable,
+            cache = cache,
+        )
     }
+    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
 
     Box(
         modifier = Modifier
@@ -173,10 +254,10 @@ private fun BookPageItem(
             .clickable(onClick = onToggle),
     ) {
         val bmp = bitmap
-        if (bmp != null) {
+        if (bmp != null && imageBitmap != null) {
             val ratio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.2f, 3f)
             Image(
-                bitmap = bmp.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.FillWidth,
                 modifier = Modifier
@@ -184,16 +265,21 @@ private fun BookPageItem(
                     .aspectRatio(ratio),
             )
         } else {
+            // Loading placeholder while the page decodes: a page-shaped
+            // surface so the list does not flash blank or jump.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.7f)
                     .background(c.container),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(color = c.primary)
+            }
         }
         if (showingOriginal) {
             Text(
-                text = stringResource(R.string.book_reader_original_badge),
+                text = originalBadge,
                 style = t.caption,
                 color = c.onPrimary,
                 modifier = Modifier

@@ -5,11 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
 import kotlin.math.max
@@ -224,26 +226,80 @@ object BookIngestor {
     }
 
     /**
-     * Decodes [file] with `inSampleSize` so the long side does not exceed [maxLongSidePx].
+     * Exact size [file] should be decoded to so its long side does not exceed
+     * [maxLongSidePx]: sources at or under the cap keep their size, larger
+     * sources scale down so the long side equals the cap (within 1 px rounding).
+     *
+     * This replaces the old power-of-two-only sampling, which left pages up to
+     * just under 2x the cap completely unscaled and could also undershoot the
+     * cap by almost 2x, making portrait pages look soft at full width.
      */
-    fun decodeSampledBitmap(file: File, maxLongSidePx: Int = MAX_LONG_SIDE_PX): Bitmap? {
+    internal fun scaledSize(srcW: Int, srcH: Int, maxLongSidePx: Int): Pair<Int, Int> {
+        require(srcW > 0 && srcH > 0) { "source dimensions must be positive" }
+        require(maxLongSidePx > 0) { "maxLongSidePx must be positive" }
+        val longSide = max(srcW, srcH)
+        if (longSide <= maxLongSidePx) return srcW to srcH
+        val scale = maxLongSidePx.toFloat() / longSide.toFloat()
+        val targetW = (srcW * scale).roundToInt().coerceIn(1, maxLongSidePx)
+        val targetH = (srcH * scale).roundToInt().coerceIn(1, maxLongSidePx)
+        return targetW to targetH
+    }
+
+    /**
+     * Decodes [file] scaled so its long side does not exceed [maxLongSidePx].
+     *
+     * Scaling is exact (see [scaledSize]), via [ImageDecoder] target size
+     * (API 28+; minSdk is 30). If the decoder rejects the file, this falls back
+     * to a sampled [BitmapFactory] decode plus one exact [Bitmap.createScaledBitmap].
+     *
+     * [mutable] defaults to true because the translation pipeline draws lettering
+     * onto the returned bitmap with a [Canvas]. The reader passes false: Compose
+     * only reads display bitmaps, so they decode immutable.
+     */
+    fun decodeSampledBitmap(file: File, maxLongSidePx: Int = MAX_LONG_SIDE_PX, mutable: Boolean = true): Bitmap? {
+        require(maxLongSidePx > 0) { "maxLongSidePx must be positive" }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        val w = bounds.outWidth
-        val h = bounds.outHeight
-        if (w <= 0 || h <= 0) return null
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
+        val (targetW, targetH) = scaledSize(srcW, srcH, maxLongSidePx)
+        val decoded = try {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = mutable
+                decoder.setTargetSize(targetW, targetH)
+            }
+        } catch (_: IOException) {
+            null
+        }
+        if (decoded != null) return decoded
+        return decodeSampledWithBitmapFactory(file, srcW, srcH, targetW, targetH, mutable)
+    }
+
+    private fun decodeSampledWithBitmapFactory(
+        file: File,
+        srcW: Int,
+        srcH: Int,
+        targetW: Int,
+        targetH: Int,
+        mutable: Boolean,
+    ): Bitmap? {
+        val targetLongSide = max(targetW, targetH)
         var sampleSize = 1
-        var longSide = max(w, h)
-        while (longSide / 2 >= maxLongSidePx) {
+        while (max(srcW, srcH) / (sampleSize * 2) >= targetLongSide) {
             sampleSize *= 2
-            longSide /= 2
         }
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
-            inMutable = true
+            inMutable = mutable
         }
-        return BitmapFactory.decodeFile(file.absolutePath, opts)
+        val sampled = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+        if (sampled.width == targetW && sampled.height == targetH) return sampled
+        // `sampled` was never shared, cached, or handed to Compose, so dropping
+        // this reference and letting the GC reclaim it is the safe cleanup here.
+        return Bitmap.createScaledBitmap(sampled, targetW, targetH, true)
     }
 
     private fun queryDisplayName(context: Context, uri: Uri): String? {
