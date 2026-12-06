@@ -27,20 +27,28 @@ class ReducerTest {
         assertEquals(
             listOf(
                 Effect.InvalidateGeneration,
-                Effect.HideCanvas,
                 Effect.CancelSettle,
                 Effect.ScheduleSettle(1_450),
             ),
             first.effects,
         )
+        assertFalse(first.effects.contains(Effect.HideCanvas))
         val extended = Reducer.reduce(first.state, Event.Scrolled, now = 1_200, auto())
         assertEquals(Phase.Settling(1_650), extended.state.phase)
         assertEquals(6, extended.state.generation)
-        assertEquals(Effect.ScheduleSettle(1_650), extended.effects.last())
+        assertEquals(
+            listOf(
+                Effect.InvalidateGeneration,
+                Effect.CancelSettle,
+                Effect.ScheduleSettle(1_650),
+            ),
+            extended.effects,
+        )
+        assertFalse(extended.effects.contains(Effect.HideCanvas))
     }
 
     @Test
-    fun volumeAndWindowFollowTheSameAutoRule() {
+    fun volumeAndWindowHideCanvasImmediatelyInAutoUnlikeTouchAndScroll() {
         val showing = CoordinatorState(phase = Phase.Showing(3), generation = 2)
         for (event in listOf(Event.VolumeKey, Event.WindowChanged)) {
             val next = Reducer.reduce(showing, event, now = 50, auto(settleDelayMs = 250))
@@ -49,6 +57,38 @@ class ReducerTest {
             assertTrue(next.effects.contains(Effect.HideCanvas))
             assertTrue(next.effects.contains(Effect.ScheduleSettle(300)))
         }
+        val touch = Reducer.reduce(showing, Event.TouchDown, now = 50, auto(settleDelayMs = 250))
+        assertFalse(touch.effects.contains(Effect.HideCanvas))
+        val scrolled = Reducer.reduce(showing, Event.Scrolled, now = 50, auto(settleDelayMs = 250))
+        assertFalse(scrolled.effects.contains(Effect.HideCanvas))
+    }
+
+    @Test
+    fun canKeepLetteringRequiresAutoUnobscuredForegroundAndNotCapturing() {
+        val showing = Phase.Showing(1)
+        assertTrue(auto().canKeepLettering(showing, canvasShowing = true))
+        assertTrue(auto().canKeepLettering(Phase.Settling(10), canvasShowing = true))
+        assertTrue(auto().canKeepLettering(Phase.Processing(2), canvasShowing = true))
+        assertFalse(auto().canKeepLettering(showing, canvasShowing = false))
+        assertFalse(auto(obscured = true).canKeepLettering(showing, canvasShowing = true))
+        assertFalse(auto(paused = true).canKeepLettering(showing, canvasShowing = true))
+        assertFalse(auto(hudVisible = true).canKeepLettering(showing, canvasShowing = true))
+        assertFalse(auto().copy(readerForeground = false).canKeepLettering(showing, canvasShowing = true))
+        assertFalse(auto().copy(screenOn = false).canKeepLettering(showing, canvasShowing = true))
+        assertFalse(manual().canKeepLettering(showing, canvasShowing = true))
+        assertFalse(auto().canKeepLettering(Phase.Capturing, canvasShowing = true))
+        assertFalse(auto().canKeepLettering(Phase.Off, canvasShowing = true))
+        assertFalse(auto().canKeepLettering(Phase.Error(ErrorKind.CAPTURE_FAILED), canvasShowing = true))
+    }
+
+    @Test
+    fun autoScrollAfterVolumeDoesNotEmitAnotherHide() {
+        val showing = CoordinatorState(phase = Phase.Showing(3), generation = 2)
+        val volume = Reducer.reduce(showing, Event.VolumeKey, now = 50, auto())
+        assertTrue(volume.effects.contains(Effect.HideCanvas))
+        val scrolled = Reducer.reduce(volume.state, Event.Scrolled, now = 80, auto())
+        assertFalse(scrolled.effects.contains(Effect.HideCanvas))
+        assertFalse(auto().canKeepLettering(scrolled.state.phase, canvasShowing = false))
     }
 
     @Test

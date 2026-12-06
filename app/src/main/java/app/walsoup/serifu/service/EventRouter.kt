@@ -34,11 +34,24 @@ class EventRouter {
         if (pkg == SYSTEM_UI || (imePackage != null && pkg == imePackage)) {
             return state.copy(obscured = true)
         }
-        if (pkg in readers) {
-            return state.copy(foregroundPackage = pkg, obscured = false, reader = true)
-        }
+        val isReaderPkg = pkg in readers
+        // True foreground comes only from TYPE_WINDOW_STATE_CHANGED. A
+        // configured reader in the background used to rebrand any event as
+        // foreground, which then let its next scroll nudge and its window
+        // events resume translation over another app.
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (isReaderPkg) {
+                val name = className.orEmpty()
+                val activityWindow = name.endsWith("Activity")
+                if (!activityWindow && pkg != state.foregroundPackage) {
+                    return state
+                }
+                return state.copy(foregroundPackage = pkg, obscured = false, reader = true)
+            }
             return state.copy(foregroundPackage = pkg, obscured = false, reader = false)
+        }
+        if (isReaderPkg && pkg == state.foregroundPackage) {
+            return state.copy(obscured = false, reader = true)
         }
         return state
     }

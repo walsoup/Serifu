@@ -2,8 +2,7 @@ package app.walsoup.serifu.overlay
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.View
@@ -23,8 +22,19 @@ class TranslationCanvasView(context: Context) : View(context) {
     private var timings: app.walsoup.serifu.debug.PipelineTimings? = null
     private var originX = 0
     private var originY = 0
+    // Draw-time offset only. View.translationX/Y would be picked up by
+    // getLocationOnScreen and the painters would shift the lettering twice.
+    private var shiftX = 0f
+    private var shiftY = 0f
+    private var laidOutWidth = 0
+    private var laidOutHeight = 0
+    var isShowing: Boolean = false
+        private set
     var hiddenSinceUptimeMs: Long = SystemClock.uptimeMillis()
         private set
+
+    internal val drawShiftX: Float get() = shiftX
+    internal val drawShiftY: Float get() = shiftY
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -32,9 +42,12 @@ class TranslationCanvasView(context: Context) : View(context) {
     }
 
     fun hideImmediately() {
+        isShowing = false
         animate().cancel()
         alpha = 0f
         visibility = INVISIBLE
+        shiftX = 0f
+        shiftY = 0f
         hiddenSinceUptimeMs = SystemClock.uptimeMillis()
     }
 
@@ -42,7 +55,23 @@ class TranslationCanvasView(context: Context) : View(context) {
         page = null
         debug = false
         timings = null
+        shiftX = 0f
+        shiftY = 0f
         hideImmediately()
+    }
+
+    fun hasPage(): Boolean = page != null
+
+    /** Adds screen pixels to the draw shift. No-op when the canvas is not showing. */
+    fun nudge(dx: Float, dy: Float) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            post { nudge(dx, dy) }
+            return
+        }
+        if (!isShowing || page == null) return
+        shiftX += dx
+        shiftY += dy
+        invalidate()
     }
 
     fun updateTimings(timings: app.walsoup.serifu.debug.PipelineTimings) {
@@ -52,11 +81,20 @@ class TranslationCanvasView(context: Context) : View(context) {
     }
 
     fun showPage(page: RenderPage, debug: Boolean) {
+        val swapVisible = isShowing && visibility == VISIBLE
+        shiftX = 0f
+        shiftY = 0f
         this.page = page
         this.debug = debug
         refreshOrigin()
+        isShowing = true
         visibility = VISIBLE
         animate().cancel()
+        if (swapVisible) {
+            alpha = 1f
+            invalidate()
+            return
+        }
         alpha = 0f
         animate()
             .alpha(1f)
@@ -79,12 +117,19 @@ class TranslationCanvasView(context: Context) : View(context) {
             // Same text everywhere: just refresh debug flags without animating.
             this.page = next
             this.debug = debug
+            isShowing = true
+            if (visibility != VISIBLE) {
+                animate().cancel()
+                alpha = 1f
+                visibility = VISIBLE
+            }
             invalidate()
             return
         }
         this.page = next
         this.debug = debug
         refreshOrigin()
+        isShowing = true
         visibility = VISIBLE
         animate().cancel()
         alpha = 0.35f
@@ -132,6 +177,16 @@ class TranslationCanvasView(context: Context) : View(context) {
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
+        val w = right - left
+        val h = bottom - top
+        if (w != laidOutWidth || h != laidOutHeight) {
+            if (laidOutWidth != 0 || laidOutHeight != 0) {
+                shiftX = 0f
+                shiftY = 0f
+            }
+            laidOutWidth = w
+            laidOutHeight = h
+        }
         refreshOrigin()
     }
 
@@ -139,8 +194,14 @@ class TranslationCanvasView(context: Context) : View(context) {
         val drawn = page ?: return
         if (drawn.bubbles.isEmpty() && (!debug || drawn.debugLines.isEmpty() && drawn.debugClusters.isEmpty())) return
         val density = resources.displayMetrics.density
-        pagePainter.draw(canvas, drawn, density, originX, originY)
-        if (debug) painter.draw(canvas, drawn, originX, originY, density, timings)
+        val checkpoint = canvas.save()
+        try {
+            canvas.translate(shiftX, shiftY)
+            pagePainter.draw(canvas, drawn, density, originX, originY)
+            if (debug) painter.draw(canvas, drawn, originX, originY, density, timings)
+        } finally {
+            canvas.restoreToCount(checkpoint)
+        }
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {

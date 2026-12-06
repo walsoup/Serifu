@@ -244,6 +244,8 @@ object Tuning {
     const val SHOW_FADE_MS = 90
     const val UPGRADE_CROSSFADE_MS = 150
     const val PEEK_HIDE_MS = 80
+    /** Finger-down to first real scroll; hide lettering if no non-zero delta arrives. */
+    const val SCROLL_HIDE_GRACE_MS = 80L
     const val PEEK_SHOW_MS = 120
     const val HUD_DISMISS_MS = 6_000L
     const val HUD_WIDTH_DP = 264

@@ -118,4 +118,69 @@ class EventRouterTest {
         assertTrue(ignored.reader)
         assertEquals("app.mihon", ignored.foregroundPackage)
     }
+
+    @Test
+    fun backgroundReaderScrollDoesNotStealTrueForeground() {
+        val chrome = EventRouter.State(foregroundPackage = "com.android.chrome", reader = false)
+        val next = router.reduce(
+            chrome,
+            AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            "app.mihon",
+            "androidx.recyclerview.widget.RecyclerView",
+            readers,
+            "app.walsoup.serifu",
+            null,
+        )
+        assertFalse(next.reader)
+        assertEquals("com.android.chrome", next.foregroundPackage)
+    }
+
+    @Test
+    fun backgroundReaderContentChangeDoesNotStealTrueForeground() {
+        val chrome = EventRouter.State(foregroundPackage = "com.android.chrome", reader = false)
+        val next = router.reduce(
+            chrome,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            "app.mihon",
+            "androidx.recyclerview.widget.RecyclerView",
+            readers,
+            "app.walsoup.serifu",
+            null,
+        )
+        assertFalse(next.reader)
+        assertEquals("com.android.chrome", next.foregroundPackage)
+    }
+
+    @Test
+    fun backgroundReaderNonActivityWindowDoesNotStealTrueForeground() {
+        val chrome = EventRouter.State(foregroundPackage = "com.android.chrome", reader = false)
+        val next = router.reduce(
+            chrome,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            "app.mihon",
+            "android.widget.FrameLayout",
+            readers,
+            "app.walsoup.serifu",
+            null,
+        )
+        assertFalse(next.reader)
+        assertEquals("com.android.chrome", next.foregroundPackage)
+    }
+
+    @Test
+    fun readerActivityWindowTakesTrueForeground() {
+        val chrome = EventRouter.State(foregroundPackage = "com.android.chrome", reader = false)
+        val next = router.reduce(
+            chrome,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            "app.mihon",
+            "app.mihon.ui.reader.ReaderActivity",
+            readers,
+            "app.walsoup.serifu",
+            null,
+        )
+        assertTrue(next.reader)
+        assertEquals("app.mihon", next.foregroundPackage)
+        assertFalse(next.obscured)
+    }
 }

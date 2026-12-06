@@ -94,6 +94,9 @@ class TranslationCoordinator(
     @Volatile
     private var state: CoordinatorState = CoordinatorState()
     private var settleJob: Job? = null
+    private var scrollHideGrace: Job? = null
+    private var lockedScrollSource: String? = null
+    private var scrollSourceLockUntilMs: Long = 0
     private var workJob: Job? = null
     private val aiJobs = HashMap<Long, Job>()
     private val timingsLock = Any()
@@ -139,6 +142,7 @@ class TranslationCoordinator(
     }
 
     fun send(event: Event) {
+        if (recordEventsForTest) sentEventsForTest += event
         events.trySend(event)
     }
 
@@ -184,12 +188,71 @@ class TranslationCoordinator(
 
     /** Hides on the calling thread and records how long that took. The reducer hide is a second, idempotent pass. */
     fun hideForGesture() {
+        hideCanvasNow()
+    }
+
+    /**
+     * Follows a reader scroll. A (0, 0) delta is a complete no-op so WebView/pager
+     * placeholders do not flicker a real scroll or cancel [scrollHideGrace].
+     * Non-zero AUTO keep-lettering is owned by [ReducerConfig.canKeepLettering]:
+     * only an unobscured foreground reader with a visible canvas, never during capture.
+     */
+    fun trackScroll(dx: Int, dy: Int, sourceKey: String = DEFAULT_SCROLL_SOURCE) {
+        if (dx == 0 && dy == 0) return
+        if (!acceptScrollSource(sourceKey)) return
+        val cfg = config()
+        val keep = cfg.canKeepLettering(state.phase, overlays.canvas.isShowing)
+        if (keep) {
+            cancelScrollHideGrace()
+            overlays.canvas.nudge(-dx.toFloat(), -dy.toFloat())
+        } else if (!cfg.canAuto() || state.phase is Phase.Off || state.phase is Phase.Error) {
+            hideForGesture()
+        }
+        send(Event.Scrolled)
+    }
+
+    internal fun isScrollHideGraceActive(): Boolean = scrollHideGrace?.isActive == true
+
+    internal val canvasForTest get() = overlays.canvas
+    internal val phaseForTest: Phase get() = state.phase
+    internal var recordEventsForTest = false
+    internal val sentEventsForTest = mutableListOf<Event>()
+
+    internal fun showLetteringForTest(page: RenderPage) {
+        showCurrent(rememberPage(page))
+    }
+
+    private fun hideCanvasNow() {
+        cancelScrollHideGrace()
+        lockedScrollSource = null
         val started = System.nanoTime()
         overlays.canvas.hideImmediately()
         val elapsedUs = (System.nanoTime() - started) / 1_000
         val snapshot = updateTimings { it.copy(hideUs = elapsedUs, hideSamples = it.hideSamples + 1) }
         publishTimings(snapshot)
         Log.d(TAG, "hide=${elapsedUs / 1000.0}ms")
+    }
+
+    private fun cancelScrollHideGrace() {
+        scrollHideGrace?.cancel()
+        scrollHideGrace = null
+    }
+
+    private fun acceptScrollSource(sourceKey: String): Boolean {
+        val now = clock()
+        val lockMs = settings.settleDelayMs.toLong()
+        if (lockedScrollSource != null && now >= scrollSourceLockUntilMs) {
+            lockedScrollSource = null
+        }
+        val locked = lockedScrollSource
+        if (locked == null) {
+            lockedScrollSource = sourceKey
+            scrollSourceLockUntilMs = now + lockMs
+            return true
+        }
+        if (locked != sourceKey) return false
+        scrollSourceLockUntilMs = now + lockMs
+        return true
     }
 
     private suspend fun refreshChrome() {
@@ -212,6 +275,7 @@ class TranslationCoordinator(
     }
 
     override fun onPillTap() {
+        cancelScrollHideGrace()
         if (overlays.isHudShowing) overlays.dismissHudImmediately()
         if (settings.mode == TriggerMode.OFF) {
             overlays.showTooltip(context.getString(R.string.translate_once_notice))
@@ -222,7 +286,15 @@ class TranslationCoordinator(
     }
 
     override fun onPillOutside() {
-        hideForGesture()
+        if (settings.mode == TriggerMode.AUTO && !overlays.isHudShowing && !paused) {
+            cancelScrollHideGrace()
+            scrollHideGrace = scope.launch {
+                delay(Tuning.SCROLL_HIDE_GRACE_MS)
+                hideCanvasNow()
+            }
+        } else {
+            hideForGesture()
+        }
         if (overlays.isHudShowing) overlays.dismissHudImmediately()
         clearObscuredFlag()
         send(Event.TouchDown)
@@ -342,7 +414,10 @@ class TranslationCoordinator(
                     aiJobs.clear()
                 }
             }
-            Effect.HideCanvas -> overlays.canvas.hideImmediately()
+            Effect.HideCanvas -> {
+                cancelScrollHideGrace()
+                overlays.canvas.hideImmediately()
+            }
             Effect.CancelSettle -> settleJob?.cancel()
             is Effect.ScheduleSettle -> {
                 settleJob?.cancel()
@@ -363,6 +438,8 @@ class TranslationCoordinator(
             is Effect.CrossfadeTo -> crossfade(effect.pageId)
             is Effect.CachePage -> Unit
             Effect.ClearPageCache -> {
+                cancelScrollHideGrace()
+                lockedScrollSource = null
                 synchronized(pages) { pages.clear() }
                 pageCache.clear()
                 prevSnapshot = null
@@ -783,6 +860,8 @@ class TranslationCoordinator(
 
     private fun showCurrent(pageId: Long, crossfade: Boolean = false) {
         val page = synchronized(pages) { pages[pageId] } ?: return
+        cancelScrollHideGrace()
+        lockedScrollSource = null
         shownTexts = page.bubbles.map { it.layout.text.toString() }
         previousLines = page.sourceLines.take(Tuning.PREVIOUS_PAGE_CONTEXT_LINES)
         overlays.canvas.updateTimings(timings)
@@ -978,5 +1057,6 @@ class TranslationCoordinator(
 
     private companion object {
         const val TAG = "Serifu"
+        const val DEFAULT_SCROLL_SOURCE = "default"
     }
 }

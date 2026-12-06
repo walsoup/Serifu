@@ -10,8 +10,11 @@ import app.serifu.core.model.TriggerMode
 object Reducer {
     fun reduce(state: CoordinatorState, event: Event, now: Long, config: ReducerConfig): Transition =
         when (event) {
-            Event.TouchDown, Event.Scrolled, Event.VolumeKey, Event.WindowChanged ->
-                onInteract(state, now, config)
+            // A real AUTO scroll keeps the current lettering (the canvas nudges it).
+            // Volume and window changes still hide immediately.
+            Event.TouchDown, Event.Scrolled ->
+                onInteract(state, now, config, hideCanvas = !config.canAuto())
+            Event.VolumeKey, Event.WindowChanged -> onInteract(state, now, config)
             Event.SettleElapsed -> onSettleElapsed(state, now, config)
             Event.PillTap -> onPillTap(state, config)
             is Event.CaptureSucceeded -> onCaptureSucceeded(state, event)
@@ -34,7 +37,12 @@ object Reducer {
             Event.SessionStarted -> resume(state, now, config)
         }
 
-    private fun onInteract(state: CoordinatorState, now: Long, config: ReducerConfig): Transition {
+    private fun onInteract(
+        state: CoordinatorState,
+        now: Long,
+        config: ReducerConfig,
+        hideCanvas: Boolean = true,
+    ): Transition {
         if (!config.readerForeground || !config.screenOn) {
             return goOff(state, config, clearCache = !config.readerForeground)
         }
@@ -45,7 +53,11 @@ object Reducer {
             )
         }
         val next = state.invalidated()
-        return if (config.canAuto()) settling(next, now + config.settleDelayMs) else hold(next)
+        return if (config.canAuto()) {
+            settling(next, now + config.settleDelayMs, hideCanvas = hideCanvas)
+        } else {
+            hold(next, hideCanvas = hideCanvas)
+        }
     }
 
     private fun onSettleElapsed(state: CoordinatorState, now: Long, config: ReducerConfig): Transition {
@@ -319,10 +331,11 @@ object Reducer {
         deadline: Long,
         invalidate: Boolean = true,
         showPill: Boolean = false,
+        hideCanvas: Boolean = true,
     ): Transition {
         val effects = buildList {
             if (invalidate) add(Effect.InvalidateGeneration)
-            add(Effect.HideCanvas)
+            if (hideCanvas) add(Effect.HideCanvas)
             add(Effect.CancelSettle)
             add(Effect.ScheduleSettle(deadline))
             if (showPill) add(Effect.ShowPill)
@@ -330,10 +343,14 @@ object Reducer {
         return Transition(state.copy(phase = Phase.Settling(deadline)), effects)
     }
 
-    private fun hold(state: CoordinatorState): Transition = Transition(
-        state.copy(phase = Phase.Interacting),
-        listOf(Effect.InvalidateGeneration, Effect.HideCanvas, Effect.CancelSettle),
-    )
+    private fun hold(state: CoordinatorState, hideCanvas: Boolean = true): Transition {
+        val effects = buildList {
+            add(Effect.InvalidateGeneration)
+            if (hideCanvas) add(Effect.HideCanvas)
+            add(Effect.CancelSettle)
+        }
+        return Transition(state.copy(phase = Phase.Interacting), effects)
+    }
 
     private fun failed(state: CoordinatorState, kind: ErrorKind, notice: Effect): Transition = Transition(
         state.copy(phase = Phase.Error(kind), captureRetries = 0),

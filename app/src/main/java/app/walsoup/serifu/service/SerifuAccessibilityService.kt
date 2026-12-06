@@ -14,6 +14,7 @@ import android.os.Build
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import app.walsoup.serifu.R
 import app.walsoup.serifu.SerifuApp
 import app.walsoup.serifu.capture.FrameConverter
@@ -228,6 +229,33 @@ class SerifuAccessibilityService : AccessibilityService() {
 
     internal fun imePackageForTest(pkg: String?): String? = imePackageFor(pkg)
 
+    /**
+     * Locks keep-lettering to one node/window for the gesture. Nested
+     * TYPE_VIEW_SCROLLED (RecyclerView + collapsing AppBar) must not sum.
+     */
+    private fun scrollSourceKey(event: AccessibilityEvent): String {
+        var node: AccessibilityNodeInfo? = null
+        return try {
+            node = event.source
+            buildString {
+                append(event.windowId)
+                append(':')
+                append(event.className ?: "")
+                append(':')
+                append(node?.className ?: "")
+                append(':')
+                append(node?.viewIdResourceName ?: "")
+            }
+        } catch (_: Throwable) {
+            "${event.windowId}:${event.className}"
+        } finally {
+            try {
+                node?.recycle()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val incoming = event ?: return
         val app = application as? SerifuApp ?: return
@@ -248,28 +276,39 @@ class SerifuAccessibilityService : AccessibilityService() {
         val className = incoming.className?.toString().orEmpty()
         val pkgName = incoming.packageName?.toString()
         val isCurrentReader = after.reader && pkgName != null && pkgName == after.foregroundPackage
-        val fromReader = isCurrentReader || (pkgName != null && pkgName in readers)
+        // True foreground only: a background configured reader must not nudge
+        // or resume translation over another app.
+        val fromReader = pkgName != null &&
+            before.reader &&
+            pkgName == before.foregroundPackage
         val ownOverlay = pkgName == packageName &&
             !className.endsWith("MainActivity") &&
             !className.endsWith("TestPageActivity") &&
             !isCurrentReader
         when (incoming.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> if (fromReader) {
-                reading.hideForGesture()
-                reading.send(Event.Scrolled)
+                val dx = incoming.scrollDeltaX
+                val dy = incoming.scrollDeltaY
+                if (dx != 0 || dy != 0) {
+                    reading.trackScroll(dx, dy, scrollSourceKey(incoming))
+                }
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> if (!ownOverlay) {
-                val powerManager = getSystemService(android.os.PowerManager::class.java)
-                if (powerManager?.isInteractive == true && !reading.screenIsOn) {
-                    reading.onScreenOn()
-                }
-                reading.hideForGesture()
-                when {
-                    !after.reader -> reading.send(Event.ForegroundChanged(isReader = false))
-                    after.obscured -> reading.send(Event.ObscuredChanged(obscured = true))
-                    !before.reader || !reading.readerForeground -> reading.send(Event.ForegroundChanged(isReader = true))
-                    before.obscured -> reading.send(Event.ObscuredChanged(obscured = false))
-                    else -> reading.send(Event.WindowChanged)
+                val adopted = pkgName != null && pkgName == after.foregroundPackage
+                val obscuredChanged = after.obscured != before.obscured
+                if (adopted || obscuredChanged) {
+                    val powerManager = getSystemService(android.os.PowerManager::class.java)
+                    if (powerManager?.isInteractive == true && !reading.screenIsOn) {
+                        reading.onScreenOn()
+                    }
+                    reading.hideForGesture()
+                    when {
+                        !after.reader -> reading.send(Event.ForegroundChanged(isReader = false))
+                        after.obscured -> reading.send(Event.ObscuredChanged(obscured = true))
+                        !before.reader || !reading.readerForeground -> reading.send(Event.ForegroundChanged(isReader = true))
+                        before.obscured -> reading.send(Event.ObscuredChanged(obscured = false))
+                        else -> reading.send(Event.WindowChanged)
+                    }
                 }
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> if (fromReader) reading.send(Event.ContentChanged)

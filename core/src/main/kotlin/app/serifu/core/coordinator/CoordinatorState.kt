@@ -46,4 +46,16 @@ data class ReducerConfig(
             readerForeground &&
             screenOn &&
             (ignoreHud || !hudVisible)
+
+    /**
+     * AUTO keep-lettering: slide the current overlay with the page.
+     * [canAuto] already requires an unobscured foreground reader with the screen on;
+     * capturing, off, and error must not paint or resurrect a hidden canvas.
+     */
+    fun canKeepLettering(phase: Phase, canvasShowing: Boolean): Boolean =
+        canAuto() &&
+            canvasShowing &&
+            phase !is Phase.Capturing &&
+            phase !is Phase.Off &&
+            phase !is Phase.Error
 }

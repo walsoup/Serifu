@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -147,6 +148,8 @@ class TestPageActivity : ComponentActivity() {
     }
 }
 
+private const val TEST_PAGE_SCROLL_SOURCE = "testpage"
+
 @Composable
 internal fun ReaderPage(
     startBottom: Boolean,
@@ -202,13 +205,31 @@ internal fun ReaderPage(
     val usingMlKit = settings.activeEngine.usingMlKit
     val c = Serifu.colors
     val scroll = rememberScrollState()
-    LaunchedEffect(scroll.isScrollInProgress, mangaListState.isScrollInProgress) {
-        val scrolling = scroll.isScrollInProgress || mangaListState.isScrollInProgress
-        if (scrolling) {
-            val service = SerifuAccessibilityService.instance
-            service?.coordinator?.let { coord ->
-                coord.hideForGesture()
-                coord.send(Event.Scrolled)
+    // Compose sample pages do not reliably emit TYPE_VIEW_SCROLLED while window
+    // content retrieval is off, so pixel deltas go through trackScroll (not
+    // hideForGesture). The coordinator source lock drops duplicate a11y deltas.
+    LaunchedEffect(Unit) {
+        var last = scroll.value
+        snapshotFlow { scroll.value }.collect { value ->
+            val dy = value - last
+            last = value
+            if (dy != 0) {
+                SerifuAccessibilityService.instance?.coordinator?.trackScroll(0, dy, TEST_PAGE_SCROLL_SOURCE)
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        var lastIndex = mangaListState.firstVisibleItemIndex
+        var lastOffset = mangaListState.firstVisibleItemScrollOffset
+        snapshotFlow {
+            mangaListState.firstVisibleItemIndex to mangaListState.firstVisibleItemScrollOffset
+        }.collect { (index, offset) ->
+            val itemSize = mangaListState.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0
+            val dy = (index - lastIndex) * itemSize + (offset - lastOffset)
+            lastIndex = index
+            lastOffset = offset
+            if (dy != 0) {
+                SerifuAccessibilityService.instance?.coordinator?.trackScroll(0, dy, TEST_PAGE_SCROLL_SOURCE)
             }
         }
     }
