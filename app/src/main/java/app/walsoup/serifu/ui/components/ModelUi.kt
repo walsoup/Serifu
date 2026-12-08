@@ -44,7 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -1339,7 +1339,7 @@ fun SerifuConfirmDialog(
     )
 }
 
-/** M3 expressive progress: a wavy indeterminate pulse, a flat determinate bar. */
+/** M3 expressive progress: wavy in both indeterminate and determinate modes. */
 @Composable
 fun SerifuProgressBar(
     progress: Float?,
@@ -1355,7 +1355,7 @@ fun SerifuProgressBar(
             trackColor = c.inactive,
         )
     } else {
-        LinearProgressIndicator(
+        LinearWavyProgressIndicator(
             progress = { progress.coerceIn(0f, 1f) },
             modifier = barModifier,
             color = c.primary,
