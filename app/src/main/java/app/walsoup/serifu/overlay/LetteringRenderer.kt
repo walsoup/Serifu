@@ -146,7 +146,28 @@ class LetteringRenderer(context: Context) {
         } else {
             null
         }
-        val clean = contours?.let { pathOf(it) }
+        val clean = contours?.let { cs ->
+            val p = pathOf(cs)
+            // Safety net: segmented ribbons can leave pockets of the source text
+            // box uncovered (ghost glyphs near the bubble edge). If the contours
+            // do not cover the source cover/union box, add that box (safely
+            // inside the bubble interior, clamped to the contour bounds) to the
+            // clean fill so no source stroke shows through.
+            val sourceBox = RectF(cluster.coverRect.toRectF()).apply { union(cluster.unionRect.toRectF()) }
+            if (sourceBox.width() > 8f && sourceBox.height() > 8f && !coversSourceBox(cs, sourceBox)) {
+                val bounds = RectF()
+                p.computeBounds(bounds, true)
+                val rect = RectF(sourceBox).apply { inset(-3f, -3f) }
+                rect.left = max(rect.left, bounds.left)
+                rect.top = max(rect.top, bounds.top)
+                rect.right = min(rect.right, bounds.right)
+                rect.bottom = min(rect.bottom, bounds.bottom)
+                if (rect.width() > 0f && rect.height() > 0f) {
+                    p.addRect(rect, Path.Direction.CW)
+                }
+            }
+            p
+        }
         val organic = clean != null && !clean.isEmpty
 
         // For rectangular captions with a detected mask, inset the fill inside
@@ -469,6 +490,18 @@ class LetteringRenderer(context: Context) {
         )
     }
 
+    /** True when some clean contour covers every sampled point of [box]. */
+    private fun coversSourceBox(contours: List<CleanContour>, box: RectF): Boolean {
+        val xs = floatArrayOf(box.left + 2f, box.centerX(), box.right - 2f)
+        val ys = floatArrayOf(box.top + 2f, box.centerY(), box.bottom - 2f)
+        for (x in xs) {
+            for (y in ys) {
+                if (!contours.any { it.contains(x, y) }) return false
+            }
+        }
+        return true
+    }
+
     /**
      * Computes a centered interior rectangle from the lobe of [contours] that
      * contains [coverRect], giving oval/round/double-lobed bubbles natural
@@ -482,20 +515,25 @@ class LetteringRenderer(context: Context) {
     ): RectF? {
         val preferX = coverRect.centerX()
         val preferY = coverRect.centerY()
-        // Pick the contour containing the cover center (or largest contour).
-        val target = contours.firstOrNull { it.contains(preferX, preferY) }
-            ?: contours.maxByOrNull { c ->
-                val xy = c.xy
-                var minY = Float.MAX_VALUE
-                var maxY = Float.MIN_VALUE
-                var i = 1
-                while (i < xy.size) {
-                    if (xy[i] < minY) minY = xy[i]
-                    if (xy[i] > maxY) maxY = xy[i]
-                    i += 2
-                }
-                maxY - minY
-            } ?: return null
+        fun contourHeight(c: CleanContour): Float {
+            val xy = c.xy
+            var minY = Float.MAX_VALUE
+            var maxY = Float.MIN_VALUE
+            var i = 1
+            while (i < xy.size) {
+                if (xy[i] < minY) minY = xy[i]
+                if (xy[i] > maxY) maxY = xy[i]
+                i += 2
+            }
+            return maxY - minY
+        }
+        // Pick the tallest contour overlapping the cover center region. Cover-
+        // expanded ribbons can "contain" the center while spanning only the
+        // source-band height; the full lobe ribbon is the tallest one and
+        // anchors the band/centre to the whole bubble.
+        val target = contours.filter { it.contains(preferX, preferY) }.maxByOrNull { contourHeight(it) }
+            ?: contours.maxByOrNull { contourHeight(it) }
+            ?: return null
 
         val xy = target.xy
         var minY = Float.MAX_VALUE
@@ -509,11 +547,39 @@ class LetteringRenderer(context: Context) {
         val h = maxY - minY
         if (h < 8f) return null
 
+        // Multi-segment masks decompose one bubble lobe into overlapping vertical
+        // ribbons (one flood segment per gap between glyph columns), each expanded
+        // to the source cover box by BubbleClean. A single ribbon's span is thus
+        // centered on the CJK columns, not the bubble center, which right-shifts
+        // lettering (and starves its width) in narrow vertical bubbles. Merge
+        // every contour whose span at [y] overlaps the target span by over half
+        // its width (ribbons of one lobe); genuinely disjoint lobes (figure-8
+        // pinch) stay unmerged so lobe-local placement is preserved.
+        fun mergedSpanAtY(y: Float): Pair<Float, Float>? {
+            // Keep the target span's width but re-center it on the union of ALL
+            // contour spans at this height (segmented ribbons re-join into the
+            // lobe they came from). Pure widening broke contour verification
+            // for narrow bubbles; recentering fixes the right-shift without
+            // changing the box width.
+            val targetSpan = target.spanAtY(y) ?: return null
+            var lo = Float.MAX_VALUE
+            var hi = Float.MIN_VALUE
+            for (c in contours) {
+                val s = c.spanAtY(y) ?: continue
+                if (s.first < lo) lo = s.first
+                if (s.second > hi) hi = s.second
+            }
+            if (lo >= hi) return targetSpan
+            val cxU = (lo + hi) / 2f
+            val halfW = (targetSpan.second - targetSpan.first) / 2f
+            return (cxU - halfW) to (cxU + halfW)
+        }
+
         val trim = (1f - heightFraction) / 2f
         val y0 = minY + h * trim
         val y1 = maxY - h * trim
         val midY = (y0 + y1) / 2f
-        val midSpan = target.spanAtY(midY) ?: return null
+        val midSpan = mergedSpanAtY(midY) ?: return null
         val centerX = (midSpan.first + midSpan.second) / 2f
 
         // Sample spans across the body band and take the 75th-percentile width
@@ -521,7 +587,7 @@ class LetteringRenderer(context: Context) {
         val widths = ArrayList<Float>(11)
         for (s in 0..10) {
             val y = y0 + (y1 - y0) * s / 10f
-            val span = target.spanAtY(y) ?: continue
+            val span = mergedSpanAtY(y) ?: continue
             val half = min(centerX - span.first, span.second - centerX) - insetPx
             if (half > 4f) widths.add(half * 2f)
         }
