@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * M3 Expressive foundation for the Serifu rebuild (additive scaffold).
+ * M3 Expressive foundation for the Serifu rebuild.
  *
  * Carries the Hanko palette — paper #F3EEE3, ink #16140F, hanko red #C8322B — as a complete
  * Material 3 color system (light + dark), shape scale, and type scale. Role values carry
@@ -34,8 +34,7 @@ import androidx.compose.ui.unit.sp
  *
  * This file references [LoadingIndicator], which ships only in material3 1.6.0-alpha02 (the
  * stable 1.4.0 artifact has no LoadingIndicator implementation), so compiling this file proves
- * the Expressive alpha is on the classpath. The existing [SerifuTheme] is untouched; later
- * slices migrate screens onto [ExpressiveSerifuTheme].
+ * the Expressive alpha is on the classpath. All screens sit on [ExpressiveSerifuTheme].
  */
 
 // Hanko anchors.

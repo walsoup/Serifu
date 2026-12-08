@@ -101,7 +101,7 @@ import app.walsoup.serifu.ui.versionName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Horizontal screen margin, as on the pre-Linen Hanko Home. */
+/** Horizontal screen margin, as on the classic Hanko Home. */
 private val HomeMargin = 24.dp
 
 /**

@@ -774,8 +774,8 @@ private fun StorageSummaryCaption(
 // ---------------------------------------------------------------------------
 // Expressive surface primitives
 //
-// The secondary screens (settings, onboarding, book, test page) no longer
-// import `ui.design` or Linen. These are the same rhythms — flat surfaces,
+// The secondary screens (settings, onboarding, book, test page) share
+// these rhythms — flat surfaces,
 // hairline rules, a single hanko accent — rebuilt on Material 3 Expressive
 // components and the `ExpressiveSerifuTheme` role set, so a screen reads one
 // token source while the engine picker is the real alpha02 `ButtonGroup`.
@@ -1513,7 +1513,7 @@ fun ExpressiveButtonGroup(
 }
 
 // ---------------------------------------------------------------------------
-// Labels shared by the migrated screens (formerly ui.design.Labels)
+// Labels shared by the migrated screens.
 // ---------------------------------------------------------------------------
 
 /** Full font name, for rows and previews. */
