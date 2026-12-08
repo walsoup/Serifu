@@ -30,6 +30,9 @@ android {
     // The spec pins compileSdk 36. Compose 1.12.1, Navigation 2.10.2 and core-ktx 1.19.1
     // (the October 2026 stables) require compileSdk 37. targetSdk stays 36.
     compileSdk = 37
+    // M3 Expressive (material3 1.6.0-alpha02 + compose 1.14.0-alpha02) declares
+    // minCompileSdk 37 / minCompileMinorSdk 2 in its AAR metadata; the minor SDK must be 2.
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "app.walsoup.serifu"
