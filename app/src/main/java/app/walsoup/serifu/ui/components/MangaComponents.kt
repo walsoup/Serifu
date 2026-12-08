@@ -11,8 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,19 +29,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.walsoup.serifu.ui.design.LightPalette
-import app.walsoup.serifu.ui.design.Serifu
+import androidx.compose.foundation.shape.RoundedCornerShape
 
 /**
  * A manga-panel container: crisp ink border, 8dp corners, raised paper surface.
+ * Public signature unchanged for the settings screens that embed it.
  */
 @Composable
 fun MangaPanel(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     contentDescription: String? = null,
-    containerColor: Color = Serifu.colors.surface,
-    borderColor: Color = Serifu.colors.text.copy(alpha = 0.85f),
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    borderColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
@@ -79,8 +78,8 @@ fun SpeechBubblePreview(
     fontLabel: String? = null,
 ) {
     // A page bubble is paper and ink whatever the app theme is doing.
-    val paper = LightPalette.surface
-    val ink = LightPalette.text
+    val paper = Color(0xFFFFFFFF)
+    val ink = Color(0xFF16140F)
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -158,8 +157,11 @@ fun SpeechBubblePreview(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = fontLabel,
-                style = Serifu.type.monoTiny,
-                color = LightPalette.textSecondary,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                ),
+                color = Color(0xFF6B6558),
             )
         }
     }
@@ -172,7 +174,7 @@ fun SpeechBubblePreview(
 @Composable
 fun HalftoneScreentone(
     modifier: Modifier = Modifier,
-    dotColor: Color = Serifu.colors.muted.copy(alpha = 0.22f),
+    dotColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.22f),
     spacing: Dp = 8.dp,
     dotRadius: Dp = 1.2.dp,
 ) {

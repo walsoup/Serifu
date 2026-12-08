@@ -5,7 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -18,10 +18,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.walsoup.serifu.ui.design.Serifu
 
 /**
  * Traditional Japanese vermilion Hanko seal badge for languages (JA, ZH, KO) and status.
+ * Colors come from the Expressive color scheme: filled uses the hanko primary,
+ * unfilled uses the quiet container tones.
  */
 @Composable
 fun SealBadge(
@@ -31,19 +32,19 @@ fun SealBadge(
     size: Dp = 32.dp,
     textSize: TextUnit = 13.sp,
 ) {
-    val shape = RoundedCornerShape(4.dp)
-    val c = Serifu.colors
+    val scheme = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.small
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(if (filled) c.primary else c.container)
-            .border(1.2.dp, if (filled) c.text else c.hairline, shape),
+            .background(if (filled) scheme.primary else scheme.surfaceContainerLow)
+            .border(1.2.dp, if (filled) scheme.onSurface else scheme.outlineVariant, shape),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = if (filled) c.onPrimary else c.textSecondary,
+            color = if (filled) scheme.onPrimary else scheme.onSurfaceVariant,
             fontSize = textSize,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Default,

@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,8 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.walsoup.serifu.SerifuApp
 import app.walsoup.serifu.ui.nav.Routes
 import app.walsoup.serifu.ui.nav.SerifuNavHost
-import app.walsoup.serifu.ui.design.Serifu
-import app.walsoup.serifu.ui.theme.SerifuTheme
+import app.walsoup.serifu.ui.theme.ExpressiveSerifuTheme
 
 class MainActivity : ComponentActivity() {
     private var pendingNavRoute by mutableStateOf<String?>(null)
@@ -29,10 +29,10 @@ class MainActivity : ComponentActivity() {
         val app = application as SerifuApp
         setContent {
             val settings by app.settingsRepository.settings.collectAsStateWithLifecycle()
-            SerifuTheme {
+            ExpressiveSerifuTheme {
                 val loaded = settings
                 if (loaded == null) {
-                    Box(Modifier.fillMaxSize().background(Serifu.colors.bg))
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
                 } else {
                     SerifuNavHost(
                         onboardingDone = loaded.onboardingDone,

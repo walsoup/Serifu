@@ -8,6 +8,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
@@ -23,7 +24,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.serifu.core.Tuning
 import app.walsoup.serifu.SerifuApp
-import app.walsoup.serifu.ui.design.Serifu
 import app.walsoup.serifu.ui.book.BookLibraryScreen
 import app.walsoup.serifu.ui.book.BookReaderScreen
 import app.walsoup.serifu.ui.home.HomeScreen
@@ -116,7 +116,7 @@ fun SerifuNavHost(
         startDestination = Routes.start(onboardingDone),
         modifier = Modifier
             .fillMaxSize()
-            .background(Serifu.colors.bg),
+            .background(MaterialTheme.colorScheme.background),
         enterTransition = {
             slideInHorizontally(animationSpec = navSpec) { it }
         },

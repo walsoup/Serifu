@@ -1,16 +1,22 @@
 package app.walsoup.serifu.ui.home
 
 import android.content.Intent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,11 +26,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ToggleButtonSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,57 +60,76 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.serifu.core.model.LetteringFont
+import app.serifu.core.model.OnDeviceEngine
+import app.serifu.core.model.QualityMode
 import app.serifu.core.model.SfxMode
 import app.serifu.core.model.SourceLanguage
+import app.serifu.core.model.TargetLanguage
 import app.serifu.core.model.TriggerMode
 import app.walsoup.serifu.R
 import app.walsoup.serifu.SerifuApp
 import app.walsoup.serifu.ml.LanguageModelManager
+import app.walsoup.serifu.settings.Settings
 import app.walsoup.serifu.ui.components.ActiveModelStatusCard
 import app.walsoup.serifu.ui.components.LaunchableApp
 import app.walsoup.serifu.ui.components.rememberBergamotRoute
 import app.walsoup.serifu.ui.components.rememberLaunchableApps
-import app.walsoup.serifu.ui.design.ActionButton
-import app.walsoup.serifu.ui.design.ActionStyle
-import app.walsoup.serifu.ui.design.apiSetupCta
-import app.walsoup.serifu.ui.design.BrandLockup
-import app.walsoup.serifu.ui.design.Hairline
-import app.walsoup.serifu.ui.design.ScriptCell
-import app.walsoup.serifu.ui.design.SegmentedControl
-import app.walsoup.serifu.ui.design.Serifu
-import app.walsoup.serifu.ui.design.SettingLine
-import app.walsoup.serifu.ui.design.engineSummaryLabel
-import app.walsoup.serifu.ui.design.fullName
-import app.walsoup.serifu.ui.design.hint
-import app.walsoup.serifu.ui.design.label
-import app.walsoup.serifu.ui.design.targetName
 import app.walsoup.serifu.ui.nav.Routes
 import app.walsoup.serifu.ui.testpage.TestPageActivity
+import app.walsoup.serifu.ui.theme.ExpressiveSerifuTheme
 import app.walsoup.serifu.ui.versionName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Horizontal screen margin, as on the pre-Linen Hanko Home. */
+private val HomeMargin = 24.dp
+
 /**
  * Home answers three questions in order: is it working, what is it translating,
  * and how do I change how it behaves. The primary action lives in the thumb zone.
+ *
+ * Rebuilt on M3 Expressive (material3 1.6.0-alpha02) with the Hanko paper/ink
+ * palette from [ExpressiveSerifuTheme]. The entry point adopts the ambient
+ * theme's light/dark polarity (the screenshot harness drives polarity through
+ * its outer theme) and then wraps itself in the Expressive theme, so callers
+ * do not need to change how they invoke Home.
  */
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
     scrollState: ScrollState = rememberScrollState(),
+    onNavigate: (String) -> Unit,
+) {
+    val ambientDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    ExpressiveSerifuTheme(darkTheme = ambientDark) {
+        HomeContent(viewModel = viewModel, scrollState = scrollState, onNavigate = onNavigate)
+    }
+}
+
+@Composable
+private fun HomeContent(
+    viewModel: HomeViewModel,
+    scrollState: ScrollState,
     onNavigate: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -102,7 +140,8 @@ fun HomeScreen(
     val inProgressCodes by LanguageModelManager.inProgressCodes.collectAsStateWithLifecycle()
     val bergamotReadyKeys by (app?.bergamotModels?.readyKeys ?: kotlinx.coroutines.flow.MutableStateFlow(emptySet()))
         .collectAsStateWithLifecycle()
-    val c = Serifu.colors
+    val scheme = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
     val readers = settings.readerPackages
     val version = remember(context.packageName) { context.versionName() }
     val targetName = targetName(settings.targetLanguage)
@@ -188,14 +227,14 @@ fun HomeScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(c.bg)
+            .background(scheme.background)
             .systemBarsPadding(),
     ) {
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(horizontal = Serifu.margin)
+                .padding(horizontal = HomeMargin)
                 .padding(bottom = footerPad),
         ) {
             Spacer(Modifier.height(28.dp))
@@ -213,8 +252,8 @@ fun HomeScreen(
                     }
                     Text(
                         text = watchingText,
-                        style = Serifu.type.caption,
-                        color = c.textSecondary,
+                        style = type.bodySmall,
+                        color = scheme.onSurfaceVariant,
                     )
                 }
             }
@@ -242,20 +281,24 @@ fun HomeScreen(
             ) {
                 Text(
                     text = settings.sourceLanguage.nativeName,
-                    style = Serifu.type.hero,
-                    color = c.text,
+                    style = type.displayLarge,
+                    color = scheme.onBackground,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "\u2193",
-                    style = TextStyle(fontSize = 15.sp, fontFamily = FontFamily.Monospace),
-                    color = c.primaryText,
+                    style = type.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 15.sp),
+                    color = scheme.primary,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = targetName.uppercase(),
-                    style = Serifu.type.monoSmall.copy(letterSpacing = 3.sp, fontWeight = FontWeight.Medium),
-                    color = c.textSecondary,
+                    style = type.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 3.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = scheme.onSurfaceVariant,
                 )
             }
             Hairline()
@@ -309,15 +352,13 @@ fun HomeScreen(
             Column(Modifier.fillMaxWidth()) {
                 Text(
                     stringResource(R.string.trigger_label),
-                    style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
-                    color = c.text,
+                    style = type.titleMedium,
+                    color = scheme.onBackground,
                 )
                 Spacer(Modifier.height(10.dp))
-                val triggerModes = TriggerMode.entries
-                SegmentedControl(
-                    options = triggerModes.map { it.label() },
-                    selectedIndex = triggerModes.indexOf(settings.mode).coerceAtLeast(0),
-                    onSelect = { index -> viewModel.update { it.copy(mode = triggerModes[index]) } },
+                TriggerModeSwitcher(
+                    selected = settings.mode,
+                    onSelect = { mode -> viewModel.update { it.copy(mode = mode) } },
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -325,10 +366,10 @@ fun HomeScreen(
                 text = if (settings.mode == TriggerMode.AUTO) {
                     stringResource(R.string.home_trigger_auto_hint)
                 } else {
-                    settings.mode.hint()
+                    triggerModeHint(settings.mode)
                 },
-                style = Serifu.type.caption,
-                color = c.textSecondary,
+                style = type.bodySmall,
+                color = scheme.onSurfaceVariant,
             )
 
             Spacer(Modifier.height(28.dp))
@@ -339,7 +380,7 @@ fun HomeScreen(
             val bergamotMissing = usingBergamot && !bergamotReady && !bergamotUnsupported
             val mlKitMissing = active.usingMlKit && missingMlKitCodes.isNotEmpty()
             val showModelWarning = mlKitMissing || bergamotMissing || bergamotUnsupported
-            SettingLine(
+            HomeSettingLine(
                 label = stringResource(R.string.languages_label),
                 value = stringResource(R.string.direction_format, settings.sourceLanguage.englishName, targetName),
                 subtitle = if (showModelWarning) {
@@ -356,7 +397,7 @@ fun HomeScreen(
                 warning = showModelWarning,
                 onClick = { onNavigate(Routes.Languages) },
             )
-            SettingLine(
+            HomeSettingLine(
                 label = stringResource(R.string.lettering_label),
                 value = settings.letteringFont.fullName,
                 subtitle = stringResource(
@@ -367,7 +408,7 @@ fun HomeScreen(
                 ),
                 onClick = { onNavigate(Routes.Lettering) },
             )
-            SettingLine(
+            HomeSettingLine(
                 label = stringResource(R.string.reader_apps_label),
                 value = if (installedReaders.isEmpty()) {
                     stringResource(R.string.none_selected)
@@ -382,34 +423,34 @@ fun HomeScreen(
                 warning = installedReaders.isEmpty() && settings.onboardingDone,
                 onClick = { onNavigate(Routes.Readers) },
             )
-            SettingLine(
+            HomeSettingLine(
                 label = stringResource(R.string.home_behavior_label),
                 value = stringResource(R.string.home_behavior_settle_summary, settings.settleDelayMs),
                 onClick = { onNavigate(Routes.Behaviour) },
             )
-            val engineValue = engineSummaryLabel(settings, bergamotReady = bergamotReady)
+            val engineValue = engineSummaryLabel(settings)
             val engineNeedsAttention = active.needsApiKey
-            SettingLine(
+            HomeSettingLine(
                 label = stringResource(R.string.engine_label),
                 value = engineValue,
                 warning = engineNeedsAttention,
                 onClick = { onNavigate(Routes.Engine) },
             )
-            SettingLine(
+            HomeSettingLine(
                 label = stringResource(R.string.debug_label),
                 value = if (settings.debugOverlay) stringResource(R.string.active_value) else stringResource(R.string.off_value),
                 onClick = { onNavigate(Routes.Debug) },
             )
-            SettingLine(
+            HomeSettingLine(
                 label = stringResource(R.string.book_entry_title),
                 subtitle = stringResource(R.string.book_entry_subtitle),
                 onClick = { onNavigate(Routes.Book) },
             )
-            SettingLine(
+            HomeSettingLine(
                 label = stringResource(R.string.home_sample_page),
                 onClick = { context.startActivity(Intent(context, TestPageActivity::class.java)) },
             )
-            SettingLine(
+            HomeSettingLine(
                 label = stringResource(R.string.about_label),
                 value = "v$version",
                 mono = true,
@@ -422,29 +463,29 @@ fun HomeScreen(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(c.bg)
+                .background(scheme.background)
                 .onSizeChanged { footerHeightPx = it.height }
-                .padding(horizontal = Serifu.margin, vertical = 12.dp),
+                .padding(horizontal = HomeMargin, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when {
-                !settings.onboardingDone -> ActionButton(
+                !settings.onboardingDone -> HomeActionButton(
                     text = stringResource(R.string.begin_setup),
                     onClick = { onNavigate(Routes.onboarding(1)) },
                 )
-                !isServiceActive -> ActionButton(
+                !isServiceActive -> HomeActionButton(
                     text = stringResource(R.string.a11y_off_cta),
                     onClick = { SerifuApp.openAccessibilitySettings(context) },
                 )
-                settings.mode == TriggerMode.OFF -> ActionButton(
+                settings.mode == TriggerMode.OFF -> HomeActionButton(
                     text = stringResource(R.string.turn_on_auto),
                     onClick = { viewModel.update { it.copy(mode = TriggerMode.AUTO) } },
                 )
-                active.needsApiKey -> ActionButton(
+                active.needsApiKey -> HomeActionButton(
                     text = apiSetupCta(settings),
                     onClick = { onNavigate(Routes.Engine) },
                 )
-                modelDownloading -> ActionButton(
+                modelDownloading -> HomeActionButton(
                     text = stringResource(R.string.home_cancel_download),
                     onClick = {
                         if (usingBergamot) {
@@ -456,34 +497,147 @@ fun HomeScreen(
                             LanguageModelManager.cancelDownload(neededCodes.toSet())
                         }
                     },
-                    style = ActionStyle.Ghost,
+                    style = HomeActionStyle.Ghost,
                 )
-                installedReaders.isEmpty() -> ActionButton(
+                installedReaders.isEmpty() -> HomeActionButton(
                     text = stringResource(R.string.home_select_readers_cta),
                     onClick = { onNavigate(Routes.Readers) },
                 )
                 selectedLaunchableReaders.size == 1 && canOpenReader -> {
                     val reader = selectedLaunchableReaders.first()
-                    ActionButton(
+                    HomeActionButton(
                         text = stringResource(R.string.home_open_reader, reader.label),
                         onClick = { launchPackage(context, reader.packageName) },
                     )
                 }
-                selectedLaunchableReaders.size > 1 && canOpenReader -> ActionButton(
+                selectedLaunchableReaders.size > 1 && canOpenReader -> HomeActionButton(
                     text = stringResource(R.string.home_choose_reader),
                     onClick = { showReaderPicker = true },
                 )
-                canOpenReader -> ActionButton(
+                canOpenReader -> HomeActionButton(
                     text = stringResource(R.string.home_sample_page),
                     onClick = { context.startActivity(Intent(context, TestPageActivity::class.java)) },
-                    style = ActionStyle.Ghost,
+                    style = HomeActionStyle.Ghost,
                 )
-                else -> ActionButton(
+                else -> HomeActionButton(
                     text = stringResource(R.string.home_sample_page),
                     onClick = { context.startActivity(Intent(context, TestPageActivity::class.java)) },
-                    style = ActionStyle.Ghost,
+                    style = HomeActionStyle.Ghost,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun BrandLockup() {
+    val scheme = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = "Serifu",
+            style = MaterialTheme.typography.displaySmall,
+            color = scheme.onBackground,
+        )
+        Image(
+            painter = painterResource(R.drawable.ic_brand_mark),
+            contentDescription = null,
+            modifier = Modifier
+                .padding(start = 10.dp)
+                .size(32.dp)
+                .clip(MaterialTheme.shapes.small),
+        )
+    }
+}
+
+@Composable
+private fun Hairline() {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+}
+
+/**
+ * Auto / Manual / Off as a connected M3 Expressive [ButtonGroup] of
+ * [ToggleButton]s (`@material3expressive` in material3 1.6.0-alpha02, per the
+ * artifact's `ButtonGroup.kt` / `ToggleButton.kt` sources and the
+ * `SingleSelectConnectedButtonGroupSample` / `ButtonGroupWithCustomItemSample`
+ * samples). Exactly one mode is checked; re-tapping the checked mode is a
+ * no-op rather than an uncheck, and selection persists through
+ * [HomeViewModel.update] into the existing settings repository.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun TriggerModeSwitcher(
+    selected: TriggerMode,
+    onSelect: (TriggerMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val options = TriggerMode.entries
+    // Labels are resolved here: ButtonGroup's content lambda is not composable.
+    val labels = options.map { triggerModeLabel(it) }
+    val interactionSources = remember(options.size) { List(options.size) { MutableInteractionSource() } }
+    val layoutDirection = LocalLayoutDirection.current
+    ButtonGroup(
+        overflowIndicator = { menuState ->
+            ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
+        },
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        options.forEachIndexed { index, mode ->
+            val label = labels[index]
+            customItem(
+                buttonGroupContent = {
+                    val contentPadding = ToggleButtonDefaults.contentPaddingFor(
+                        ToggleButtonSize.Medium,
+                        hasStartIcon = false,
+                    )
+                    ToggleButton(
+                        checked = selected == mode,
+                        onCheckedChange = { checked -> if (checked) onSelect(mode) },
+                        modifier = Modifier
+                            .animateWidth(
+                                interactionSource = interactionSources[index],
+                                compressionLimit = contentPadding.calculateEndPadding(layoutDirection),
+                            )
+                            .weight(1f)
+                            .semantics { role = Role.RadioButton },
+                        buttonSize = ToggleButtonSize.Medium,
+                        shapes = when (index) {
+                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                            options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                        },
+                        contentPadding = contentPadding,
+                        colors = ToggleButtonDefaults.colors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            checkedContainerColor = MaterialTheme.colorScheme.primary,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        interactionSource = interactionSources[index],
+                    ) {
+                        Text(
+                            text = label,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
+                        )
+                    }
+                },
+                menuContent = { menuState ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        leadingIcon = if (selected == mode) {
+                            { Text("\u2713") }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            onSelect(mode)
+                            menuState.dismiss()
+                        },
+                    )
+                },
+            )
         }
     }
 }
@@ -495,16 +649,17 @@ private fun ReaderPickerDialog(
     onManageReaders: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val c = Serifu.colors
+    val scheme = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.home_reader_picker_title), style = Serifu.type.title, color = c.text) },
+        title = { Text(stringResource(R.string.home_reader_picker_title), style = type.titleLarge, color = scheme.onSurface) },
         text = {
             Column(Modifier.fillMaxWidth()) {
                 Text(
                     text = stringResource(R.string.home_reader_picker_subtitle),
-                    style = Serifu.type.caption,
-                    color = c.textSecondary,
+                    style = type.bodySmall,
+                    color = scheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(12.dp))
                 Hairline()
@@ -526,11 +681,11 @@ private fun ReaderPickerDialog(
                             Image(
                                 bitmap = app.icon,
                                 contentDescription = app.label,
-                                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+                                modifier = Modifier.size(32.dp).clip(MaterialTheme.shapes.small),
                             )
                             Spacer(Modifier.width(12.dp))
-                            Text(app.label, style = Serifu.type.body, color = c.text, modifier = Modifier.weight(1f))
-                            Text("\u203A", style = Serifu.type.body.copy(fontSize = 18.sp), color = c.muted)
+                            Text(app.label, style = type.bodyLarge, color = scheme.onSurface, modifier = Modifier.weight(1f))
+                            Text("\u203A", style = type.bodyLarge.copy(fontSize = 18.sp), color = scheme.onSurfaceVariant)
                         }
                         Hairline()
                     }
@@ -538,21 +693,23 @@ private fun ReaderPickerDialog(
             }
         },
         confirmButton = {
-            ActionButton(
+            HomeActionButton(
                 text = stringResource(R.string.reader_apps_label),
                 onClick = onManageReaders,
-                style = ActionStyle.Ghost,
+                style = HomeActionStyle.Ghost,
+                fillWidth = false,
             )
         },
         dismissButton = {
-            ActionButton(
+            HomeActionButton(
                 text = stringResource(R.string.close),
                 onClick = onDismiss,
-                style = ActionStyle.Ghost,
+                style = HomeActionStyle.Ghost,
+                fillWidth = false,
             )
         },
-        shape = RoundedCornerShape(Serifu.radiusSurface),
-        containerColor = c.surface,
+        shape = MaterialTheme.shapes.large,
+        containerColor = scheme.surfaceContainerHigh,
         tonalElevation = 0.dp,
     )
 }
@@ -565,56 +722,208 @@ private fun launchPackage(context: android.content.Context, packageName: String)
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text.uppercase(), style = Serifu.type.overline, color = Serifu.colors.textSecondary)
+    Text(
+        text.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     Spacer(Modifier.height(10.dp))
 }
 
 @Composable
 private fun AttentionBanner(title: String, body: String) {
-    val c = Serifu.colors
-    val shape = RoundedCornerShape(Serifu.radiusControl)
+    val scheme = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val shape = MaterialTheme.shapes.medium
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(c.surface)
-            .border(1.5.dp, c.primary, shape)
+            .background(scheme.surfaceContainerLow)
+            .border(1.5.dp, scheme.primary, shape)
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Text(title, style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold), color = c.primaryText)
+        Text(title, style = type.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = scheme.primary)
         Spacer(Modifier.height(2.dp))
-        Text(body, style = Serifu.type.caption, color = c.textSecondary)
+        Text(body, style = type.bodySmall, color = scheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun ReadersBanner(onClick: () -> Unit) {
-    val c = Serifu.colors
-    val shape = RoundedCornerShape(Serifu.radiusControl)
+    val scheme = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val shape = MaterialTheme.shapes.medium
     Row(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(c.surface)
-            .border(1.5.dp, c.primary, shape)
+            .background(scheme.surfaceContainerLow)
+            .border(1.5.dp, scheme.primary, shape)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = stringResource(R.string.home_status_no_readers),
-            style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
-            color = c.primaryText,
+            style = type.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = scheme.primary,
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
         Text(
             text = stringResource(R.string.home_select_apps),
-            style = Serifu.type.caption.copy(fontWeight = FontWeight.SemiBold),
-            color = c.primaryText,
+            style = type.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+            color = scheme.primary,
         )
         Spacer(Modifier.width(4.dp))
-        Text("\u203A", style = Serifu.type.body.copy(fontSize = 18.sp), color = c.primaryText)
+        Text("\u203A", style = type.bodyLarge.copy(fontSize = 18.sp), color = scheme.primary)
+    }
+}
+
+@Composable
+private fun ScriptCell(
+    glyph: String,
+    name: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val shape = MaterialTheme.shapes.medium
+    val borderColor by animateColorAsState(
+        if (selected) scheme.primary else scheme.outlineVariant,
+        tween(180),
+        label = "script_border",
+    )
+    val bgColor by animateColorAsState(
+        if (selected) scheme.surfaceContainerLow else scheme.surface,
+        tween(180),
+        label = "script_bg",
+    )
+    val labelColor by animateColorAsState(
+        if (selected) scheme.primary else scheme.onSurfaceVariant,
+        tween(180),
+        label = "script_label",
+    )
+    Column(
+        modifier
+            .clip(shape)
+            .background(bgColor)
+            .border(1.5.dp, borderColor, shape)
+            .selectable(selected = selected, role = Role.RadioButton) { onClick() }
+            .padding(top = 16.dp, bottom = 13.dp)
+            .fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(glyph, style = type.headlineMedium, color = scheme.onSurface)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            name,
+            style = type.labelSmall.copy(letterSpacing = 1.sp),
+            color = labelColor,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Compact flat settings row: label left, value right, hairline below. */
+@Composable
+private fun HomeSettingLine(
+    label: String,
+    value: String? = null,
+    subtitle: String? = null,
+    warning: Boolean = false,
+    mono: Boolean = false,
+    showHairline: Boolean = true,
+    onClick: (() -> Unit)? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val accent = if (warning) scheme.primary else scheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button) { onClick() } else Modifier)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = type.bodyLarge, color = scheme.onSurface)
+                if (subtitle != null) {
+                    Text(subtitle, style = type.bodySmall, color = accent)
+                }
+            }
+            if (value != null) {
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    value,
+                    style = if (mono) {
+                        type.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    } else {
+                        type.bodySmall.copy(fontSize = 13.sp)
+                    },
+                    color = accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 260.dp),
+                )
+            }
+            if (onClick != null) {
+                Spacer(Modifier.width(6.dp))
+                Text("\u203A", style = type.bodyLarge.copy(fontSize = 18.sp), color = scheme.onSurfaceVariant)
+            }
+        }
+        if (showHairline) Hairline()
+    }
+}
+
+private enum class HomeActionStyle { Primary, Ghost }
+
+@Composable
+private fun HomeActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: HomeActionStyle = HomeActionStyle.Primary,
+    fillWidth: Boolean = true,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val buttonModifier = modifier
+        .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+        .heightIn(min = 52.dp)
+    val content: @Composable RowScope.() -> Unit = {
+        Text(
+            text,
+            style = type.labelLarge,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    when (style) {
+        HomeActionStyle.Primary -> Button(
+            onClick = onClick,
+            modifier = buttonModifier,
+            shape = MaterialTheme.shapes.medium,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = scheme.primary,
+                contentColor = scheme.onPrimary,
+            ),
+            content = content,
+        )
+        HomeActionStyle.Ghost -> OutlinedButton(
+            onClick = onClick,
+            modifier = buttonModifier,
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.5.dp, scheme.onSurface.copy(alpha = 0.55f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.onSurface),
+            content = content,
+        )
     }
 }
 
@@ -645,5 +954,60 @@ private fun sfxSummary(mode: SfxMode): String = stringResource(
         SfxMode.COMPACT -> R.string.sfx_summary_on
         SfxMode.COVER -> R.string.sfx_summary_cover
         SfxMode.OFF -> R.string.sfx_summary_off
+    },
+)
+
+@Composable
+private fun triggerModeLabel(mode: TriggerMode): String = stringResource(
+    when (mode) {
+        TriggerMode.AUTO -> R.string.trigger_auto
+        TriggerMode.MANUAL -> R.string.trigger_manual
+        TriggerMode.OFF -> R.string.trigger_off
+    },
+)
+
+@Composable
+private fun triggerModeHint(mode: TriggerMode): String = stringResource(
+    when (mode) {
+        TriggerMode.AUTO -> R.string.trigger_auto_hint
+        TriggerMode.MANUAL -> R.string.trigger_manual_hint
+        TriggerMode.OFF -> R.string.trigger_off_hint
+    },
+)
+
+private fun targetName(tag: String): String = TargetLanguage.fromTag(tag).englishName
+
+private val LetteringFont.fullName: String
+    get() = when (this) {
+        LetteringFont.COMIC_NEUE -> "Comic Neue Bold"
+        LetteringFont.ATKINSON -> "Atkinson Hyperlegible"
+        LetteringFont.PATRICK_HAND -> "Patrick Hand"
+    }
+
+@Composable
+private fun engineSummaryLabel(settings: Settings): String {
+    val mode = stringResource(
+        when (settings.quality) {
+            QualityMode.FAST -> R.string.engine_mode_on_device
+            QualityMode.BEST_PROGRESSIVE -> R.string.engine_mode_progressive
+            QualityMode.BEST_ONLY -> R.string.engine_mode_ai_only
+        },
+    )
+    if (settings.quality == QualityMode.BEST_ONLY) return mode
+    val engine = stringResource(
+        when (settings.onDeviceEngine) {
+            OnDeviceEngine.BERGAMOT -> R.string.engine_name_bergamot
+            OnDeviceEngine.MLKIT -> R.string.engine_name_mlkit
+        },
+    )
+    return stringResource(R.string.engine_summary_composite, mode, engine)
+}
+
+@Composable
+private fun apiSetupCta(settings: Settings): String = stringResource(
+    when {
+        !settings.apiPreset.requiresApiKey -> R.string.home_configure_endpoint_cta
+        settings.quality == QualityMode.BEST_ONLY -> R.string.home_configure_api_only_cta
+        else -> R.string.home_configure_api_progressive_cta
     },
 )
