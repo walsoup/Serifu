@@ -1227,7 +1227,7 @@ class LetteringRenderer(context: Context) {
         }
     }
 
-    private fun layout(
+    internal fun layout(
         text: CharSequence,
         paint: TextPaint,
         widthPx: Float,
@@ -1236,7 +1236,11 @@ class LetteringRenderer(context: Context) {
         includePad: Boolean = false,
     ): StaticLayout {
         val width = ceil(widthPx).toInt().coerceAtLeast(1)
-        return StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
+        // Snapshot-copy the paint: StaticLayout freezes line tops at build time
+        // but draws glyphs at the paint's CURRENT textSize, so a later trial
+        // mutating this shared builder paint would compress line advance and
+        // overlap consecutive lines. The copy makes every built layout immune.
+        return StaticLayout.Builder.obtain(text, 0, text.length, TextPaint(paint), width)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setTextDirection(textDir)
             .setIncludePad(includePad)
