@@ -131,7 +131,7 @@ class PipelineOnTestPageTest {
                     }
                 }
                 val page = runBlocking {
-                    pipeline.letter(lines, frame, settings, null, emptyList()) { System.currentTimeMillis() }
+                    pipeline.letter(lines, frame, settings, null, emptyList(), now = { System.currentTimeMillis() })
                 }.page
                 return page to lineDiag
             } finally {

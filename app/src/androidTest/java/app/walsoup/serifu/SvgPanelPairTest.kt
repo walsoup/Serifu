@@ -53,7 +53,7 @@ class SvgPanelPairTest {
                         val lines = runBlocking { ocr.recognize(frame.bitmap, SourceLanguage.JA) }
                         assertFalse("$name: OCR found no lines", lines.isEmpty())
                         val page = runBlocking {
-                            pipeline.letter(lines, frame, settings, null, emptyList()) { System.currentTimeMillis() }
+                            pipeline.letter(lines, frame, settings, null, emptyList(), now = { System.currentTimeMillis() })
                         }.page
                         assertTrue("$name: pipeline produced no bubbles. lines=${lines.map { it.text }}", page != null && page.bubbles.isNotEmpty())
                         val lettered = page!!
