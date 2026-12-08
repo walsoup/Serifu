@@ -54,28 +54,67 @@ class MlKitTranslationEngineTest {
     }
 
     @Test
-    fun repeatedTranslationFailureThrowsInsteadOfReturningSource() = runBlocking {
+    fun repeatedTranslationFailureDegradesToSourceText() = runBlocking {
         val session = FakeTranslateSession()
         val engine = engine(session)
         try {
             engine.translatePage(page("一"))
             session.failTimes = 8
-            try {
-                engine.translatePage(page("二"))
-                fail("expected TranslationUnavailable")
-            } catch (unavailable: TranslationUnavailable) {
-                assertEquals("Japanese", unavailable.languageName)
-                assertEquals(UnavailableReason.MISSING_PACK, unavailable.reason)
-            }
+            val degraded = engine.translatePage(page("二"))
+            assertEquals("二", degraded.byId[1])
             assertEquals(listOf(true, true), session.downloads)
-            val downloadsBeforeRetry = session.downloads.size
-            try {
-                engine.translatePage(page("三"))
-                fail("expected TranslationUnavailable")
-            } catch (unavailable: TranslationUnavailable) {
-                assertEquals(UnavailableReason.MISSING_PACK, unavailable.reason)
-            }
-            assertTrue(session.downloads.size > downloadsBeforeRetry)
+            assertEquals(listOf("一", "二", "二"), session.requests)
+            // cacheable = false: the source line is not cached, so the next page re-requests it
+            session.failTimes = 0
+            val retried = engine.translatePage(page("二"))
+            assertEquals("tr:二", retried.byId[1])
+            // the slot lost modelVerified on the second failure, so the pack is rechecked
+            assertEquals(listOf(true, true, true), session.downloads)
+            assertEquals(listOf("一", "二", "二", "二"), session.requests)
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
+    fun pageStartPackFailureStillSurfacesTranslationUnavailable() = runBlocking {
+        val session = FakeTranslateSession()
+        session.downloadFails = true
+        val engine = engine(session)
+        try {
+            engine.translatePage(page("一"))
+            fail("expected TranslationUnavailable")
+        } catch (unavailable: TranslationUnavailable) {
+            assertEquals("Japanese", unavailable.languageName)
+            assertEquals(UnavailableReason.MISSING_PACK, unavailable.reason)
+        }
+        assertEquals(listOf(true), session.downloads)
+        assertTrue(session.requests.isEmpty())
+    }
+
+    @Test
+    fun oneBubbleFailingTwiceDegradesWithoutLosingThePage() = runBlocking {
+        val session = FakeTranslateSession()
+        session.failFor = "二"
+        session.failForTimes = 2
+        val engine = engine(session)
+        try {
+            val first = engine.translatePage(pageOf("一", "二", "三"))
+            assertEquals("tr:一", first.byId[1])
+            assertEquals("二", first.byId[2])
+            assertEquals("tr:三", first.byId[3])
+            // page-start pack check plus the one recovery recheck, then the retry
+            assertEquals(listOf(true, true), session.downloads)
+            assertEquals(listOf("一", "二", "二", "三"), session.requests)
+
+            // cacheable = false: the degraded bubble is re-requested instead of served from cache
+            session.failForTimes = 0
+            val second = engine.translatePage(pageOf("一", "二", "三"))
+            assertEquals("tr:一", second.byId[1])
+            assertEquals("tr:二", second.byId[2])
+            assertEquals("tr:三", second.byId[3])
+            assertEquals(listOf(true, true), session.downloads)
+            assertEquals(listOf("一", "二", "二", "三", "二"), session.requests)
         } finally {
             engine.close()
         }
@@ -102,10 +141,14 @@ class MlKitTranslationEngineTest {
         sessions = { _, _ -> session },
     )
 
-    private fun page(text: String) = PageTranslationRequest(
+    private fun page(text: String) = pageOf(text)
+
+    private fun pageOf(vararg texts: String) = PageTranslationRequest(
         source = SourceLanguage.JA,
         target = "en",
-        bubbles = listOf(BubbleText(id = 1, kind = BubbleKind.DIALOGUE, text = text, charBudget = 32)),
+        bubbles = texts.mapIndexed { index, text ->
+            BubbleText(id = index + 1, kind = BubbleKind.DIALOGUE, text = text, charBudget = 32)
+        },
         previousPageLines = emptyList(),
         keepHonorifics = false,
     )
@@ -114,10 +157,14 @@ class MlKitTranslationEngineTest {
         val downloads = ArrayList<Boolean>()
         val requests = ArrayList<String>()
         var failTimes = 0
+        var failFor: String? = null
+        var failForTimes = 0
+        var downloadFails = false
         var resultOf: (String) -> String = { "tr:$it" }
 
         override suspend fun downloadModelIfNeeded(requireWifi: Boolean) {
             downloads += requireWifi
+            if (downloadFails) throw IllegalStateException("model pack unavailable")
         }
 
         override suspend fun translate(text: String): String {
@@ -125,6 +172,11 @@ class MlKitTranslationEngineTest {
             if (failTimes > 0) {
                 failTimes--
                 throw IllegalStateException("model pack missing")
+            }
+            val scripted = failFor
+            if (scripted != null && scripted == text && failForTimes > 0) {
+                failForTimes--
+                throw IllegalStateException("translate failed for $text")
             }
             return resultOf(text)
         }

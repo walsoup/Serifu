@@ -48,8 +48,8 @@ internal interface TranslateSession {
  * Sound effects are romanized instead of translated, because ML Kit turns them into noise.
  *
  * A slot is model-verified only after translate succeeds. A later failure clears that flag,
- * downloads the pack again, and retries once. A second failure throws [TranslationUnavailable]
- * instead of handing back the source line.
+ * downloads the pack again, and retries once. A second failure hands back that bubble's source
+ * line (uncacheable) so one bad bubble cannot drop the rest of the page.
  */
 class MlKitTranslationEngine(
     private val cache: TranslationCache = TranslationCache(),
@@ -163,7 +163,9 @@ class MlKitTranslationEngine(
 
     /**
      * One translate failure clears [Slot.modelVerified] and rechecks the pack.
-     * The retry gets a fresh cold budget. A second failure is [TranslationUnavailable].
+     * The retry gets a fresh cold budget. A second failure degrades this bubble to its
+     * source text (uncacheable) and lets the rest of the page translate. A failing pack
+     * recheck still throws [TranslationUnavailable] so the UI offers the download.
      */
     private suspend fun translateOrRecover(
         slot: Slot,
@@ -185,8 +187,12 @@ class MlKitTranslationEngine(
                 return translateBubble(slot, bubble, clock())
             } catch (again: TranslationFailed) {
                 slot.modelVerified = false
-                android.util.Log.w("MlKitTranslate", "translation failed after model recheck", again)
-                throw TranslationUnavailable(request.source.englishName, UnavailableReason.MISSING_PACK)
+                android.util.Log.w(
+                    "MlKitTranslate",
+                    "translation failed after model recheck; leaving [${bubble.id}] untranslated",
+                    again,
+                )
+                return Attempt(bubble.id, bubble.text, cacheable = false)
             }
         }
     }
