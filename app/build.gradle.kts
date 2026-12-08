@@ -190,7 +190,6 @@ kotlin {
 
 dependencies {
     implementation(project(":core"))
-    implementation(project(":linen"))
     implementation(project(":bergamot"))
 
     implementation(platform(libs.compose.bom))

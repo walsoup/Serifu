@@ -69,7 +69,7 @@ Over a chosen reader, a pill sits on the screen edge. A tap translates the curre
 
 ## How it works
 
-Three Gradle modules: `:core` (plain Kotlin, no Android imports), `:app` (the phone), and `:linen` (the design system the screens are built on). Serifu paints with its own palette: paper `#F3EEE3`, ink `#16140F`, hanko `#C8322B`.
+Three Gradle modules: `:core` (plain Kotlin, no Android imports), `:app` (the phone), and `:bergamot` (the NDK translation engine). The screens are built on Material 3 Expressive with Serifu's own palette: paper `#F3EEE3`, ink `#16140F`, hanko `#C8322B`.
 
 - **Translation** lives behind `TranslationEngine` in `:core`. On-device defaults to Bergamot (`:bergamot` NDK module + Mozilla model packs) with ML Kit as the lightweight fallback; Bergamot falls back to ML Kit until its pair is downloaded. The optional cloud backend posts the page's bubbles to your endpoint and keeps those replies in an in-memory cache for the session.
 - **Page flow** is one pipeline: split the page, cluster the bubbles, OCR, translate, letter. The accessibility service and the sample page both run it.
@@ -107,7 +107,7 @@ flowchart LR
         Trans --> Berg
         Trans --> Remote
     end
-    Linen[":linen — design system"] --> UI
+    M3X["M3 Expressive theme"] --> UI
 ```
 
 ## Tests
@@ -146,7 +146,6 @@ git submodule update --init --recursive
 
 Serifu's own code is source-available under the PolyForm Noncommercial License 1.0.0 (see LICENSE): reading, modifying and sharing for non-commercial purposes is fine, while commercial use needs permission. It is not an open-source license.
 
-- `linen/` is the Linen design system, all rights reserved (see `linen/LICENSE`).
 - The lettering fonts are under the SIL Open Font License (see `app/src/main/assets/licenses/`).
 - Bergamot Translator and Mozilla Firefox Translations models are under the Mozilla Public License 2.0 (see `app/src/main/assets/licenses/` and `third_party/bergamot-translator/`).
 - The bundled sample manga is *Give My Regards to Black Jack* (ブラックジャックによろしく) by SHUHO SATO (佐藤秀峰), used under the author's secondary-use terms (<https://densho810.com/free/>), not under the app's license.

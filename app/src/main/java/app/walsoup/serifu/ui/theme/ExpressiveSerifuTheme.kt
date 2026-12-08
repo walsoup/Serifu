@@ -18,8 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import app.walsoup.serifu.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -27,9 +29,8 @@ import androidx.compose.ui.unit.sp
  * M3 Expressive foundation for the Serifu rebuild (additive scaffold).
  *
  * Carries the Hanko palette — paper #F3EEE3, ink #16140F, hanko red #C8322B — as a complete
- * Material 3 color system (light + dark), shape scale, and type scale. Role values reuse the
- * [app.walsoup.serifu.ui.design.LightPalette] / [app.walsoup.serifu.ui.design.DarkPalette] hexes,
- * so this theme and the current Linen-backed [SerifuTheme] agree on every shared token.
+ * Material 3 color system (light + dark), shape scale, and type scale. Role values carry
+ * the Hanko anchors directly; this is the only app theme.
  *
  * This file references [LoadingIndicator], which ships only in material3 1.6.0-alpha02 (the
  * stable 1.4.0 artifact has no LoadingIndicator implementation), so compiling this file proves
@@ -179,6 +180,9 @@ val SerifuExpressiveShapes: Shapes = Shapes(
  * brand 28, title 22, headline 20, body 15, caption 12, overline 11); in-between steps are
  * interpolated to fill the M3 slots.
  */
+/** Display face for the brand lockup and hero type. */
+val DelaGothicOne = FontFamily(Font(R.font.dela_gothic_one_regular))
+
 val SerifuExpressiveTypography: Typography = run {
     val sans = FontFamily.SansSerif
     val displayLarge = TextStyle(fontFamily = DelaGothicOne, fontSize = 52.sp, lineHeight = 56.sp)
@@ -301,7 +305,7 @@ val SerifuExpressiveTypography: Typography = run {
 
 /**
  * Serifu on Material 3 Expressive: Hanko color, shape, and type with the expressive motion
- * scheme. Additive — screens keep using [SerifuTheme] until their migration slice.
+ * scheme.
  */
 @Composable
 fun ExpressiveSerifuTheme(

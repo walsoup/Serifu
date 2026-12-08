@@ -13,8 +13,8 @@ import app.serifu.core.Tuning
 import app.serifu.core.model.SourceLanguage
 import app.serifu.core.model.TriggerMode
 import app.walsoup.serifu.R
-import app.walsoup.serifu.ui.design.DarkPalette
-import app.walsoup.serifu.ui.design.LightPalette
+import app.walsoup.serifu.ui.components.DarkPalette
+import app.walsoup.serifu.ui.components.LightPalette
 import androidx.compose.ui.graphics.toArgb
 import android.view.animation.PathInterpolator
 
@@ -38,7 +38,7 @@ interface HudHost {
 
 /**
  * Overlay tokens mirrored from `LightPalette` / `DarkPalette` in
- * `ui/design/SerifuUi.kt`. Overlay Views are not Compose, so the resolved
+ * `ui/components/ModelUi.kt`. Overlay Views are not Compose, so the resolved
  * values are read from the palette objects rather than ad-hoc literals.
  */
 private data class HudPalette(

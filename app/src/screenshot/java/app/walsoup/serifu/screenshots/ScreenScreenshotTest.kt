@@ -54,7 +54,7 @@ import app.walsoup.serifu.ui.settings.LanguagesScreen
 import app.walsoup.serifu.ui.settings.LetteringScreen
 import app.walsoup.serifu.ui.settings.ReadersScreen
 import app.walsoup.serifu.ui.testpage.ReaderPage
-import app.walsoup.serifu.ui.theme.SerifuTheme
+import app.walsoup.serifu.ui.theme.ExpressiveSerifuTheme
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziActivity
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -141,7 +141,7 @@ class ScreenScreenshotTest {
                     seed(shot.settings)
                     val file = File(outputDir, "$name.png")
                     captureScreen(file, shot.awaitDescription) {
-                        SerifuTheme(darkTheme = dark) {
+                        ExpressiveSerifuTheme(darkTheme = dark) {
                             CompositionLocalProvider(LocalLaunchableAppsOverride provides apps) {
                                 shot.Content(viewModel)
                             }

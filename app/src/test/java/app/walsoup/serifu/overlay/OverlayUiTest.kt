@@ -20,8 +20,8 @@ import app.serifu.core.model.PillSide
 import app.serifu.core.model.SourceLanguage
 import app.serifu.core.model.TriggerMode
 import app.walsoup.serifu.R
-import app.walsoup.serifu.ui.design.DarkPalette
-import app.walsoup.serifu.ui.design.LightPalette
+import app.walsoup.serifu.ui.components.DarkPalette
+import app.walsoup.serifu.ui.components.LightPalette
 import java.time.Duration
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
