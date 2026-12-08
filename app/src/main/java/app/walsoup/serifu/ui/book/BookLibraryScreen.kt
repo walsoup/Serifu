@@ -39,14 +39,15 @@ import app.walsoup.serifu.book.BookJob
 import app.walsoup.serifu.book.BookJobStatus
 import app.walsoup.serifu.book.BookJobStore
 import app.walsoup.serifu.book.BookTranslationService
-import app.walsoup.serifu.ui.design.Hairline
-import app.walsoup.serifu.ui.design.Pill
-import app.walsoup.serifu.ui.design.SectionTitle
-import app.walsoup.serifu.ui.design.Serifu
-import app.walsoup.serifu.ui.design.SerifuConfirmDialog
-import app.walsoup.serifu.ui.design.SerifuProgressBar
-import app.walsoup.serifu.ui.design.SettingLine
-import app.walsoup.serifu.ui.design.TopBar
+import app.walsoup.serifu.ui.components.ExpressiveScreen
+import app.walsoup.serifu.ui.components.Hairline
+import app.walsoup.serifu.ui.components.Pill
+import app.walsoup.serifu.ui.components.SectionTitle
+import app.walsoup.serifu.ui.components.Serifu
+import app.walsoup.serifu.ui.components.SerifuConfirmDialog
+import app.walsoup.serifu.ui.components.SerifuProgressBar
+import app.walsoup.serifu.ui.components.SettingLine
+import app.walsoup.serifu.ui.components.TopBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -55,6 +56,14 @@ import java.io.File
 
 @Composable
 fun BookLibraryScreen(
+    onBack: () -> Unit,
+    onOpenBook: (String) -> Unit,
+) {
+    ExpressiveScreen { BookLibraryContent(onBack, onOpenBook) }
+}
+
+@Composable
+private fun BookLibraryContent(
     onBack: () -> Unit,
     onOpenBook: (String) -> Unit,
 ) {

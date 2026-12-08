@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,13 +43,12 @@ import app.walsoup.serifu.book.BookExporter
 import app.walsoup.serifu.book.BookJob
 import app.walsoup.serifu.book.BookJobStatus
 import app.walsoup.serifu.book.BookJobStore
-import app.walsoup.serifu.ui.design.ActionButton
-import app.walsoup.serifu.ui.design.ActionStyle
-import app.walsoup.serifu.ui.design.Hairline
-import app.walsoup.serifu.ui.design.Serifu
-import app.walsoup.serifu.ui.design.TopBar
-import com.walsoup.linen.LinenDimens
-import com.walsoup.linen.LinenSnackbar
+import app.walsoup.serifu.ui.components.ActionButton
+import app.walsoup.serifu.ui.components.ActionStyle
+import app.walsoup.serifu.ui.components.ExpressiveScreen
+import app.walsoup.serifu.ui.components.Hairline
+import app.walsoup.serifu.ui.components.Serifu
+import app.walsoup.serifu.ui.components.TopBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -61,6 +61,14 @@ private const val JOB_POLL_INTERVAL_MS = 1500L
 
 @Composable
 fun BookReaderScreen(
+    bookId: String,
+    onBack: () -> Unit,
+) {
+    ExpressiveScreen { BookReaderContent(bookId, onBack) }
+}
+
+@Composable
+private fun BookReaderContent(
     bookId: String,
     onBack: () -> Unit,
 ) {
@@ -133,7 +141,7 @@ fun BookReaderScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = LinenDimens.ScreenMargin, vertical = 8.dp),
+                        .padding(horizontal = Serifu.margin, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -161,7 +169,7 @@ fun BookReaderScreen(
                     text = stringResource(R.string.book_reader_tap_hint),
                     style = t.caption,
                     color = c.textSecondary,
-                    modifier = Modifier.padding(horizontal = LinenDimens.ScreenMargin, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = Serifu.margin, vertical = 4.dp),
                 )
                 Hairline()
 
@@ -201,12 +209,16 @@ fun BookReaderScreen(
         }
 
         snackbarMessage?.let { msg ->
-            LinenSnackbar(
-                message = msg,
+            Snackbar(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(LinenDimens.ScreenMargin),
-            )
+                    .padding(Serifu.margin),
+                containerColor = c.text,
+                contentColor = c.bg,
+                shape = RoundedCornerShape(Serifu.radiusControl),
+            ) {
+                Text(msg, style = t.body, color = c.bg)
+            }
         }
     }
 }
@@ -285,7 +297,7 @@ private fun BookPageItem(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(12.dp)
-                    .clip(RoundedCornerShape(10.dp)) // was LinenDimens.PillRadius
+                    .clip(RoundedCornerShape(10.dp))
                     .background(c.primary)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             )

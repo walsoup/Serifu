@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.walsoup.serifu.R
 import app.serifu.core.model.SourceLanguage
-import app.walsoup.serifu.ui.design.Serifu
+import app.walsoup.serifu.ui.components.Serifu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

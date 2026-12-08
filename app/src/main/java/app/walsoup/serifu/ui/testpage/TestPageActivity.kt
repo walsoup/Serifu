@@ -73,15 +73,16 @@ import app.walsoup.serifu.ml.LanguageModelManager
 import app.walsoup.serifu.service.EventRouter
 import app.walsoup.serifu.service.SerifuAccessibilityService
 import app.walsoup.serifu.settings.Settings
-import app.walsoup.serifu.ui.design.ActionButton
-import app.walsoup.serifu.ui.design.ActionStyle
-import app.walsoup.serifu.ui.design.Hairline
-import app.walsoup.serifu.ui.design.Pill
-import app.walsoup.serifu.ui.design.Serifu
-import app.walsoup.serifu.ui.design.SerifuConfirmDialog
-import app.walsoup.serifu.ui.design.SerifuProgressBar
-import app.walsoup.serifu.ui.design.targetName
-import app.walsoup.serifu.ui.theme.SerifuTheme
+import app.walsoup.serifu.ui.components.ActionButton
+import app.walsoup.serifu.ui.components.ActionStyle
+import app.walsoup.serifu.ui.components.ExpressiveScreen
+import app.walsoup.serifu.ui.components.Hairline
+import app.walsoup.serifu.ui.components.Pill
+import app.walsoup.serifu.ui.components.Serifu
+import app.walsoup.serifu.ui.components.SerifuConfirmDialog
+import app.walsoup.serifu.ui.components.SerifuProgressBar
+import app.walsoup.serifu.ui.components.targetName
+import app.walsoup.serifu.ui.theme.ExpressiveSerifuTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -99,7 +100,7 @@ class TestPageActivity : ComponentActivity() {
         }
 
         setContent {
-            SerifuTheme {
+            ExpressiveSerifuTheme {
                 ReaderPage(
                     startBottom = startBottom,
                     requestedLanguage = requestedLanguage,

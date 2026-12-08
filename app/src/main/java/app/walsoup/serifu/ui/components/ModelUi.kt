@@ -1,40 +1,98 @@
 package app.walsoup.serifu.ui.components
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.serifu.bergamot.BergamotNative
+import app.serifu.core.model.LetteringFont
 import app.serifu.core.model.ModelVariant
+import app.serifu.core.model.QualityMode
+import app.serifu.core.model.SfxMode
 import app.serifu.core.model.TargetLanguage
+import app.serifu.core.model.TriggerMode
 import app.serifu.core.translate.BergamotCatalog
 import app.serifu.core.translate.ModelRoute
 import app.walsoup.serifu.R
@@ -46,14 +104,8 @@ import app.walsoup.serifu.ml.DownloadStage
 import app.walsoup.serifu.ml.LanguageModelManager
 import app.walsoup.serifu.settings.ActiveEngine
 import app.walsoup.serifu.settings.Settings
-import app.walsoup.serifu.ui.design.ActionButton
-import app.walsoup.serifu.ui.design.ActionStyle
-import app.walsoup.serifu.ui.design.SerifuConfirmDialog
-import app.walsoup.serifu.ui.design.apiSetupCta
-import app.walsoup.serifu.ui.design.Serifu
-import app.walsoup.serifu.ui.design.SerifuProgressBar
-import app.walsoup.serifu.ui.design.StatusBadge
-import app.walsoup.serifu.ui.design.targetName
+import app.walsoup.serifu.ui.theme.DelaGothicOne
+import app.walsoup.serifu.ui.theme.ExpressiveSerifuTheme
 import kotlinx.coroutines.CancellationException
 
 data class ResolvedBergamotRoute(
@@ -717,3 +769,806 @@ private fun StorageSummaryCaption(
         color = Serifu.colors.textSecondary,
     )
 }
+
+
+// ---------------------------------------------------------------------------
+// Expressive surface primitives
+//
+// The secondary screens (settings, onboarding, book, test page) no longer
+// import `ui.design` or Linen. These are the same rhythms — flat surfaces,
+// hairline rules, a single hanko accent — rebuilt on Material 3 Expressive
+// components and the `ExpressiveSerifuTheme` role set, so a screen reads one
+// token source while the engine picker is the real alpha02 `ButtonGroup`.
+// ---------------------------------------------------------------------------
+
+/** Hanko palette resolved from the active [MaterialTheme] colour scheme. */
+data class Palette(
+    val bg: Color,
+    val surface: Color,
+    val surfaceAlt: Color,
+    val text: Color,
+    val textSecondary: Color,
+    val muted: Color,
+    val hairline: Color,
+    val primary: Color,
+    val onPrimary: Color,
+    val inactive: Color,
+    val container: Color = surfaceAlt,
+    val primaryText: Color = primary,
+    val positive: Color,
+)
+
+private fun ColorScheme.toHankoPalette(): Palette = Palette(
+    bg = background,
+    surface = surfaceContainerLow,
+    surfaceAlt = surfaceContainer,
+    text = onSurface,
+    textSecondary = onSurfaceVariant,
+    muted = outline,
+    hairline = outlineVariant,
+    primary = primary,
+    onPrimary = onPrimary,
+    inactive = surfaceContainerHighest,
+    container = surfaceContainerHigh,
+    primaryText = primary,
+    positive = tertiary,
+)
+
+/**
+ * Fixed light ground for artwork previews (lettering bubbles, pill swatch).
+ * Manga paper does not invert with the theme, so these stay literal.
+ */
+val LightPalette = Palette(
+    bg = Color(0xFFF3EEE3),
+    surface = Color(0xFFFFFFFF),
+    surfaceAlt = Color(0xFFFDF7F0),
+    text = Color(0xFF16140F),
+    textSecondary = Color(0xFF6B6558),
+    muted = Color(0xFF8A8171),
+    hairline = Color(0xFFDDD5C5),
+    primary = Color(0xFFC8322B),
+    onPrimary = Color(0xFFF3EEE3),
+    inactive = Color(0xFFE4DDD0),
+    container = Color(0xFFFDF7F0),
+    primaryText = Color(0xFFC8322B),
+    positive = Color(0xFF1B7A45),
+)
+
+val DarkPalette = Palette(
+    bg = Color(0xFF16140F),
+    surface = Color(0xFF1E1B15),
+    surfaceAlt = Color(0xFF221A17),
+    text = Color(0xFFF3EEE3),
+    textSecondary = Color(0xFF998F80),
+    muted = Color(0xFF888070),
+    hairline = Color(0xFF2A261E),
+    primary = Color(0xFFC8322B),
+    onPrimary = Color(0xFFF3EEE3),
+    inactive = Color(0xFF2E2A22),
+    container = Color(0xFF221A17),
+    primaryText = Color(0xFFE0564C),
+    positive = Color(0xFF8ED0A6),
+)
+
+/** Types: system sans for UI, monospace for technical values. */
+class ExpressiveTypes internal constructor() {
+    val body: TextStyle = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontFamily = FontFamily.SansSerif)
+    val bodySecondary: TextStyle = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontFamily = FontFamily.SansSerif)
+    val caption: TextStyle = TextStyle(fontSize = 12.sp, lineHeight = 17.sp, fontFamily = FontFamily.SansSerif)
+    val title: TextStyle = TextStyle(fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.SansSerif)
+    val headline: TextStyle = TextStyle(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.SansSerif)
+    val overline: TextStyle = TextStyle(fontSize = 11.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.SansSerif)
+    val monoSmall: TextStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+    val monoTiny: TextStyle = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+    val brand: TextStyle = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp, fontFamily = FontFamily.SansSerif)
+}
+
+private object ExpressiveTypeHolder {
+    val type = ExpressiveTypes()
+}
+
+/**
+ * Design-system facade for the migrated screens, named `Serifu` at the import
+ * site via `import ... Serifu as Serifu`. Kept under a distinct name
+ * so files in this package that still resolve the legacy facade are untouched.
+ */
+object Serifu {
+    val colors: Palette
+        @Composable get() = MaterialTheme.colorScheme.toHankoPalette()
+    val type: ExpressiveTypes = ExpressiveTypeHolder.type
+    val margin: Dp = 24.dp
+    val radiusControl: Dp = 14.dp
+    val radiusSurface: Dp = 16.dp
+    val radiusTag: Dp = 6.dp
+}
+
+/** Ambient ground is dark: the legacy theme maps its dark scheme onto MaterialTheme. */
+@Composable
+fun isExpressiveDark(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+/**
+ * Wrap a migrated screen in [ExpressiveSerifuTheme], inheriting light/dark from
+ * the ambient [MaterialTheme] so a host theme and the screenshot harness agree.
+ */
+@Composable
+fun ExpressiveScreen(content: @Composable () -> Unit) {
+    ExpressiveSerifuTheme(darkTheme = isExpressiveDark(), content = content)
+}
+
+/** Horizontal inset applied to rows; 0 on flat screens. */
+val LocalExpressiveRowInset = staticCompositionLocalOf { 0.dp }
+
+/** Soft tick used by every tappable control. */
+@Composable
+fun rememberTick(): () -> Unit {
+    val view = LocalView.current
+    return remember(view) {
+        {
+            view.performHapticFeedback(
+                if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK
+                else HapticFeedbackConstants.CLOCK_TICK,
+            )
+        }
+    }
+}
+
+/** Brand wordmark in brand type with the ink color. */
+@Composable
+fun Wordmark(text: String) {
+    Text(text, style = Serifu.type.brand, color = Serifu.colors.text)
+}
+
+/** The name in Dela Gothic One, beside the launcher mark. */
+@Composable
+fun BrandLockup(modifier: Modifier = Modifier) {
+    val c = Serifu.colors
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = "Serifu",
+            fontFamily = DelaGothicOne,
+            fontSize = 28.sp,
+            color = c.text,
+        )
+        Image(
+            painter = painterResource(R.drawable.ic_brand_mark),
+            contentDescription = null,
+            modifier = Modifier
+                .padding(start = 10.dp)
+                .size(32.dp)
+                .clip(RoundedCornerShape(7.dp)),
+        )
+    }
+}
+
+/** Scrolling screen column on the ambient ground. */
+@Composable
+fun ExpressiveScreenColumn(content: @Composable ColumnScope.() -> Unit) {
+    val c = Serifu.colors
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(c.bg)
+            .systemBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = Serifu.margin),
+        content = content,
+    )
+}
+
+/** Back header with title. */
+@Composable
+fun TopBar(title: String, onBack: () -> Unit) {
+    val c = Serifu.colors
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_back),
+                contentDescription = stringResource(R.string.back),
+                tint = c.primary,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(title, style = Serifu.type.headline, color = c.text)
+    }
+}
+
+@Composable
+fun SectionTitle(text: String) {
+    val c = Serifu.colors
+    Spacer(Modifier.height(28.dp))
+    Text(text.uppercase(), style = Serifu.type.overline, color = c.textSecondary)
+    Spacer(Modifier.height(10.dp))
+}
+
+@Composable
+fun GroupLabel(text: String) {
+    val c = Serifu.colors
+    Text(
+        text,
+        style = Serifu.type.caption,
+        color = c.textSecondary,
+        modifier = Modifier.padding(vertical = 4.dp),
+    )
+}
+
+@Composable
+fun Hairline(modifier: Modifier = Modifier, padding: Dp = 0.dp) {
+    val c = Serifu.colors
+    HorizontalDivider(
+        modifier = modifier.fillMaxWidth().padding(horizontal = padding),
+        thickness = 1.dp,
+        color = c.hairline,
+    )
+}
+
+/** One-of-a-few choice as a Material 3 filter chip. */
+@Composable
+fun Pill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = Serifu.colors
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            Text(
+                text = text,
+                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = CircleShape,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = Color.Transparent,
+            labelColor = c.textSecondary,
+            selectedContainerColor = c.text,
+            selectedLabelColor = c.bg,
+        ),
+    )
+}
+
+/**
+ * A settings row. Flat by default; a container can indent rows through
+ * [LocalExpressiveRowInset]. Set [mono] for numbers and identifiers.
+ */
+@Composable
+fun SettingLine(
+    label: String,
+    value: String? = null,
+    subtitle: String? = null,
+    emphasis: Boolean = false,
+    warning: Boolean = false,
+    showChevron: Boolean = true,
+    showHairline: Boolean = true,
+    mono: Boolean = false,
+    positive: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    val tick = rememberTick()
+    val c = Serifu.colors
+    val valueColor = when {
+        positive -> c.positive
+        warning -> c.primaryText
+        else -> c.textSecondary
+    }
+    val subtitleColor = when {
+        warning -> c.primaryText
+        positive -> c.positive
+        else -> c.textSecondary
+    }
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(role = Role.Button) {
+                            tick()
+                            onClick()
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = LocalExpressiveRowInset.current, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    label,
+                    style = Serifu.type.body.copy(
+                        fontWeight = if (emphasis) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = c.text,
+                )
+                if (subtitle != null) {
+                    Text(subtitle, style = Serifu.type.caption, color = subtitleColor)
+                }
+            }
+            if (value != null) {
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    value,
+                    style = if (mono) Serifu.type.monoSmall else Serifu.type.caption.copy(fontSize = 13.sp),
+                    color = valueColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 180.dp),
+                )
+            }
+            if (showChevron && onClick != null) {
+                Spacer(Modifier.width(6.dp))
+                Text("\u203A", style = Serifu.type.body.copy(fontSize = 18.sp), color = c.muted)
+            }
+        }
+        if (showHairline) Hairline()
+    }
+}
+
+/** A switch row backed by the Material 3 switch. */
+@Composable
+fun SwitchLine(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null,
+    showHairline: Boolean = true,
+) {
+    val tick = rememberTick()
+    val c = Serifu.colors
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .toggleable(
+                    value = checked,
+                    role = Role.Switch,
+                    onValueChange = { next ->
+                        tick()
+                        onCheckedChange(next)
+                    },
+                )
+                .padding(horizontal = LocalExpressiveRowInset.current, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = Serifu.type.body, color = c.text)
+                if (subtitle != null) {
+                    Text(subtitle, style = Serifu.type.caption, color = c.textSecondary)
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            SerifuSwitch(checked)
+        }
+        if (showHairline) Hairline()
+    }
+}
+
+/** Bare Material 3 switch. Display only: the enclosing row owns the tap. */
+@Composable
+fun SerifuSwitch(checked: Boolean) {
+    Switch(checked = checked, onCheckedChange = null)
+}
+
+/** Primary text field on Material 3 outlined-field roles. */
+@Composable
+fun SerifuTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    singleLine: Boolean = true,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+) {
+    val c = Serifu.colors
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
+        label = if (label != null) { { Text(label, style = Serifu.type.caption) } } else null,
+        placeholder = { Text(placeholder, style = Serifu.type.body, color = c.muted) },
+        singleLine = singleLine,
+        textStyle = Serifu.type.body.copy(color = c.text),
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        shape = RoundedCornerShape(12.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = c.text,
+            unfocusedTextColor = c.text,
+            focusedContainerColor = c.surface,
+            unfocusedContainerColor = c.surface,
+            focusedBorderColor = c.primary,
+            unfocusedBorderColor = c.hairline,
+            focusedLabelColor = c.primary,
+            unfocusedLabelColor = c.textSecondary,
+            cursorColor = c.primary,
+        ),
+    )
+}
+
+enum class ActionStyle { Primary, Tonal, Ghost }
+
+/** Full-width Material 3 button: filled, tonal, or outlined. One line, always. */
+@Composable
+fun ActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    style: ActionStyle = ActionStyle.Primary,
+) {
+    val shape = RoundedCornerShape(Serifu.radiusControl)
+    val tick = rememberTick()
+    val buttonModifier = modifier
+        .fillMaxWidth()
+        .heightIn(min = 52.dp)
+    val content: @Composable RowScope.() -> Unit = {
+        Text(
+            text,
+            style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+    when (style) {
+        ActionStyle.Primary -> Button(
+            onClick = { tick(); onClick() },
+            modifier = buttonModifier,
+            enabled = enabled,
+            shape = shape,
+            contentPadding = ButtonDefaults.ContentPadding,
+            content = content,
+        )
+        ActionStyle.Tonal -> FilledTonalButton(
+            onClick = { tick(); onClick() },
+            modifier = buttonModifier,
+            enabled = enabled,
+            shape = shape,
+            contentPadding = ButtonDefaults.ContentPadding,
+            content = content,
+        )
+        ActionStyle.Ghost -> OutlinedButton(
+            onClick = { tick(); onClick() },
+            modifier = buttonModifier,
+            enabled = enabled,
+            shape = shape,
+            contentPadding = ButtonDefaults.ContentPadding,
+            content = content,
+        )
+    }
+}
+
+/** Labelled slider with mono value readout. */
+@Composable
+fun SerifuSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onChange: (Float) -> Unit,
+    subtitle: String? = null,
+) {
+    val c = Serifu.colors
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, style = Serifu.type.body, color = c.text, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
+            Text(
+                valueText,
+                style = Serifu.type.monoSmall,
+                color = c.textSecondary,
+                maxLines = 3,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (subtitle != null) {
+            Text(subtitle, style = Serifu.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 2.dp))
+        }
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            valueRange = range,
+            steps = steps,
+        )
+        Hairline()
+    }
+}
+
+/** Confirm a destructive action; [text] says what will be lost. */
+@Composable
+fun SerifuConfirmDialog(
+    title: String,
+    text: String? = null,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = Serifu.colors
+    val body = text?.takeIf { it.isNotBlank() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, style = Serifu.type.title, color = c.text) },
+        text = body?.let { message ->
+            { Text(message, style = Serifu.type.body, color = c.textSecondary) }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(confirmLabel) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+        shape = RoundedCornerShape(Serifu.radiusSurface),
+        containerColor = c.surface,
+        tonalElevation = 0.dp,
+    )
+}
+
+/** M3 expressive progress: a wavy indeterminate pulse, a flat determinate bar. */
+@Composable
+fun SerifuProgressBar(
+    progress: Float?,
+    modifier: Modifier = Modifier,
+    height: Dp = 4.dp,
+) {
+    val c = Serifu.colors
+    val barModifier = modifier.fillMaxWidth().height(height)
+    if (progress == null) {
+        LinearWavyProgressIndicator(
+            modifier = barModifier,
+            color = c.primary,
+            trackColor = c.inactive,
+        )
+    } else {
+        LinearProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            modifier = barModifier,
+            color = c.primary,
+            trackColor = c.inactive,
+        )
+    }
+}
+
+/** Compact flat tag for pack/model status (e.g. "Needed", "Ready"). */
+@Composable
+fun StatusBadge(
+    text: String,
+    highlighted: Boolean = false,
+    warning: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val c = Serifu.colors
+    val shape = RoundedCornerShape(Serifu.radiusTag)
+    val bg = if (warning || highlighted) c.surfaceAlt else c.container
+    val border = if (warning || highlighted) c.primary else c.hairline
+    val fg = if (warning || highlighted) c.primaryText else c.textSecondary
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = Serifu.type.monoTiny.copy(fontWeight = FontWeight.SemiBold),
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/** Equal-width single-choice segments on the Material 3 segmented-button row. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SegmentedControl(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (options.isEmpty()) return
+    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, label ->
+            SegmentedButton(
+                selected = index == selectedIndex,
+                onClick = { onSelect(index) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                label = {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                },
+            )
+        }
+    }
+}
+
+/** Wrapping Material 3 filter chips for 4 or more options. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ChipGrid(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FlowRow(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEachIndexed { index, label ->
+            Pill(
+                text = label,
+                selected = index == selectedIndex,
+                onClick = { onSelect(index) },
+                modifier = Modifier.widthIn(max = 240.dp),
+            )
+        }
+    }
+}
+
+/**
+ * The engine picker: a real Material 3 Expressive [ButtonGroup] of connected,
+ * checkable [toggleableItem]s. Items can be disabled per option so a mode whose
+ * engine cannot run on this device stays visible but unselectable.
+ */
+@Composable
+fun ExpressiveButtonGroup(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: List<Boolean> = emptyList(),
+) {
+    if (labels.isEmpty()) return
+    val c = Serifu.colors
+    ButtonGroup(
+        overflowIndicator = { state -> ButtonGroupDefaults.OverflowIndicator(state) },
+        modifier = modifier.fillMaxWidth(),
+        expandedRatio = 0f,
+    ) {
+        labels.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            val itemEnabled = enabled.getOrNull(index) ?: true
+            customItem(
+                buttonGroupContent = {
+                    ToggleButton(
+                        checked = selected,
+                        onCheckedChange = { checked -> if (checked) onSelect(index) },
+                        modifier = Modifier.weight(1f),
+                        enabled = itemEnabled,
+                        colors = ToggleButtonDefaults.colors(
+                            containerColor = c.inactive,
+                            contentColor = c.textSecondary,
+                            disabledContainerColor = c.inactive.copy(alpha = 0.5f),
+                            disabledContentColor = c.muted,
+                            checkedContainerColor = c.primary,
+                            checkedContentColor = c.onPrimary,
+                        ),
+                    ) {
+                        Text(
+                            text = label,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                        )
+                    }
+                },
+                menuContent = { state ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        enabled = itemEnabled,
+                        onClick = {
+                            onSelect(index)
+                            state.dismiss()
+                        },
+                    )
+                },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Labels shared by the migrated screens (formerly ui.design.Labels)
+// ---------------------------------------------------------------------------
+
+/** Full font name, for rows and previews. */
+val LetteringFont.fullName: String
+    get() = when (this) {
+        LetteringFont.COMIC_NEUE -> "Comic Neue Bold"
+        LetteringFont.ATKINSON -> "Atkinson Hyperlegible"
+        LetteringFont.PATRICK_HAND -> "Patrick Hand"
+    }
+
+/** Short font name, for pills. */
+val LetteringFont.shortName: String
+    get() = when (this) {
+        LetteringFont.COMIC_NEUE -> "Comic Neue"
+        LetteringFont.ATKINSON -> "Atkinson"
+        LetteringFont.PATRICK_HAND -> "Patrick Hand"
+    }
+
+val SfxMode.label: String
+    get() = name.lowercase().replaceFirstChar { it.uppercase() }
+
+@Composable
+fun TriggerMode.label(): String = stringResource(
+    when (this) {
+        TriggerMode.AUTO -> R.string.trigger_auto
+        TriggerMode.MANUAL -> R.string.trigger_manual
+        TriggerMode.OFF -> R.string.trigger_off
+    },
+)
+
+@Composable
+fun TriggerMode.hint(): String = stringResource(
+    when (this) {
+        TriggerMode.AUTO -> R.string.trigger_auto_hint
+        TriggerMode.MANUAL -> R.string.trigger_manual_hint
+        TriggerMode.OFF -> R.string.trigger_off_hint
+    },
+)
+
+fun targetName(tag: String): String = TargetLanguage.fromTag(tag).englishName
+
+/** Display name for a Bergamot catalog tag as stored on disk. */
+fun bergamotDisplayName(tag: String): String = when (tag) {
+    "zh-Hans" -> "Chinese (Simplified)"
+    "zh-Hant" -> "Chinese (Traditional)"
+    "nb" -> "Norwegian (Bokmål)"
+    else -> TargetLanguage.fromTag(tag).englishName
+}
+
+/** Exact API setup CTA for `!apiConfigured` states. */
+@Composable
+fun apiSetupCta(settings: Settings): String = stringResource(
+    when {
+        !settings.apiPreset.requiresApiKey -> R.string.home_configure_endpoint_cta
+        settings.quality == QualityMode.BEST_ONLY -> R.string.home_configure_api_only_cta
+        else -> R.string.home_configure_api_progressive_cta
+    },
+)

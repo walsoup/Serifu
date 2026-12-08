@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import app.walsoup.serifu.overlay.InkPaper
-import app.walsoup.serifu.ui.design.Serifu
+import app.walsoup.serifu.ui.components.Serifu
 
 /**
  * 14.8.1 Welcome Illustration:

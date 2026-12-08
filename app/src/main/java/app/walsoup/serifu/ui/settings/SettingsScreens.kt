@@ -122,30 +122,31 @@ import app.walsoup.serifu.ui.components.rememberBergamotRoute
 import app.walsoup.serifu.ui.components.rememberBergamotUnsupportedTargets
 import app.walsoup.serifu.ui.components.rememberLaunchableApps
 import app.walsoup.serifu.ui.home.HomeViewModel
-import app.walsoup.serifu.ui.design.ActionButton
-import app.walsoup.serifu.ui.design.ActionStyle
-import app.walsoup.serifu.ui.design.BrandLockup
-import app.walsoup.serifu.ui.design.SerifuConfirmDialog
-import app.walsoup.serifu.ui.design.SerifuProgressBar
-import app.walsoup.serifu.ui.design.SerifuSlider
-import app.walsoup.serifu.ui.design.StatusBadge
-import app.walsoup.serifu.ui.design.bergamotDisplayName
-import app.walsoup.serifu.ui.design.fullName
-import app.walsoup.serifu.ui.design.label
-import app.walsoup.serifu.ui.design.shortName
-import app.walsoup.serifu.ui.design.targetName
-import app.walsoup.serifu.ui.design.LightPalette
-import app.walsoup.serifu.ui.design.GroupLabel
-import app.walsoup.serifu.ui.design.Hairline
-import app.walsoup.serifu.ui.design.Pill
-import app.walsoup.serifu.ui.design.SectionTitle
-import app.walsoup.serifu.ui.design.Serifu
-import app.walsoup.serifu.ui.design.SerifuSwitch
-import app.walsoup.serifu.ui.design.SerifuTextField
-import app.walsoup.serifu.ui.design.SettingLine
-import app.walsoup.serifu.ui.design.SwitchLine
-import app.walsoup.serifu.ui.design.TopBar
-import app.walsoup.serifu.ui.design.rememberTick
+import app.walsoup.serifu.ui.components.ActionButton
+import app.walsoup.serifu.ui.components.ActionStyle
+import app.walsoup.serifu.ui.components.BrandLockup
+import app.walsoup.serifu.ui.components.ExpressiveButtonGroup
+import app.walsoup.serifu.ui.components.ExpressiveScreen
+import app.walsoup.serifu.ui.components.SerifuConfirmDialog
+import app.walsoup.serifu.ui.components.SerifuProgressBar
+import app.walsoup.serifu.ui.components.SerifuSlider
+import app.walsoup.serifu.ui.components.StatusBadge
+import app.walsoup.serifu.ui.components.bergamotDisplayName
+import app.walsoup.serifu.ui.components.fullName
+import app.walsoup.serifu.ui.components.shortName
+import app.walsoup.serifu.ui.components.targetName
+import app.walsoup.serifu.ui.components.LightPalette
+import app.walsoup.serifu.ui.components.GroupLabel
+import app.walsoup.serifu.ui.components.Hairline
+import app.walsoup.serifu.ui.components.Pill
+import app.walsoup.serifu.ui.components.SectionTitle
+import app.walsoup.serifu.ui.components.Serifu
+import app.walsoup.serifu.ui.components.SerifuSwitch
+import app.walsoup.serifu.ui.components.SerifuTextField
+import app.walsoup.serifu.ui.components.SettingLine
+import app.walsoup.serifu.ui.components.SwitchLine
+import app.walsoup.serifu.ui.components.TopBar
+import app.walsoup.serifu.ui.components.rememberTick
 import app.walsoup.serifu.ui.versionName
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -155,6 +156,18 @@ fun LanguagesScreen(
     onBack: () -> Unit,
     onOpenEngine: () -> Unit = {},
     scrollState: ScrollState = rememberScrollState(),
+) {
+    ExpressiveScreen {
+        LanguagesContent(viewModel, onBack, onOpenEngine, scrollState)
+    }
+}
+
+@Composable
+private fun LanguagesContent(
+    viewModel: HomeViewModel,
+    onBack: () -> Unit,
+    onOpenEngine: () -> Unit,
+    scrollState: ScrollState,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val c = Serifu.colors
@@ -916,6 +929,11 @@ private fun TargetLanguageSheet(
 
 @Composable
 fun ReadersScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
+    ExpressiveScreen { ReadersContent(viewModel, onBack) }
+}
+
+@Composable
+private fun ReadersContent(viewModel: HomeViewModel, onBack: () -> Unit) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val apps = rememberLaunchableApps()
     var query by remember { mutableStateOf("") }
@@ -1025,6 +1043,11 @@ fun ReadersScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
 
 @Composable
 fun LetteringScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
+    ExpressiveScreen { LetteringContent(viewModel, onBack) }
+}
+
+@Composable
+private fun LetteringContent(viewModel: HomeViewModel, onBack: () -> Unit) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val c = Serifu.colors
     val sampleFont = SerifuFonts.lettering(settings.letteringFont)
@@ -1191,6 +1214,11 @@ fun LetteringScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
 
 @Composable
 fun BehaviourScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
+    ExpressiveScreen { BehaviourContent(viewModel, onBack) }
+}
+
+@Composable
+private fun BehaviourContent(viewModel: HomeViewModel, onBack: () -> Unit) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val c = Serifu.colors
 
@@ -1287,6 +1315,15 @@ fun EngineScreen(
     onBack: () -> Unit,
     onOpenLanguages: () -> Unit = {},
 ) {
+    ExpressiveScreen { EngineContent(viewModel, onBack, onOpenLanguages) }
+}
+
+@Composable
+private fun EngineContent(
+    viewModel: HomeViewModel,
+    onBack: () -> Unit,
+    onOpenLanguages: () -> Unit,
+) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val c = Serifu.colors
     val readyGreen = readyGreen()
@@ -1355,22 +1392,25 @@ fun EngineScreen(
         TopBar(onBack = onBack, title = stringResource(R.string.engine_title))
 
         SectionTitle(stringResource(R.string.engine_section_mode))
-        SettingsSegmentedControl(
-            titles = listOf(
+        val modeDescriptions = listOf(
+            stringResource(R.string.pass_mode_ondevice_desc),
+            stringResource(R.string.pass_mode_progressive_desc),
+            stringResource(R.string.pass_mode_aionly_desc),
+        )
+        val modeIndex = when (settings.quality) {
+            QualityMode.FAST -> 0
+            QualityMode.BEST_PROGRESSIVE -> 1
+            QualityMode.BEST_ONLY -> 2
+        }
+        ExpressiveButtonGroup(
+            labels = listOf(
                 stringResource(R.string.engine_mode_on_device),
-                stringResource(R.string.engine_mode_progressive),
+                // Compact enough for a three-up button group; the selected mode's
+                // full sentence sits directly below.
+                "Hybrid",
                 stringResource(R.string.engine_mode_ai_only),
             ),
-            descriptions = listOf(
-                stringResource(R.string.pass_mode_ondevice_desc),
-                stringResource(R.string.pass_mode_progressive_desc),
-                stringResource(R.string.pass_mode_aionly_desc),
-            ),
-            selectedIndex = when (settings.quality) {
-                QualityMode.FAST -> 0
-                QualityMode.BEST_PROGRESSIVE -> 1
-                QualityMode.BEST_ONLY -> 2
-            },
+            selectedIndex = modeIndex,
             onSelect = { index ->
                 viewModel.update {
                     it.copy(
@@ -1382,6 +1422,12 @@ fun EngineScreen(
                     )
                 }
             },
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = modeDescriptions[modeIndex],
+            style = Serifu.type.caption,
+            color = c.textSecondary,
         )
         Spacer(Modifier.height(8.dp))
         val statusCaption = when {
@@ -1407,16 +1453,17 @@ fun EngineScreen(
 
         if (showOnDevice) {
             SectionTitle(stringResource(R.string.engine_section_on_device))
-            SettingsSegmentedControl(
-                titles = listOf(
+            val onDeviceDescriptions = listOf(
+                stringResource(R.string.pass_bergamot_tradeoff),
+                stringResource(R.string.pass_mlkit_tradeoff),
+            )
+            val onDeviceIndex = if (settings.onDeviceEngine == OnDeviceEngine.BERGAMOT) 0 else 1
+            ExpressiveButtonGroup(
+                labels = listOf(
                     stringResource(R.string.engine_name_bergamot),
                     stringResource(R.string.engine_name_mlkit),
                 ),
-                descriptions = listOf(
-                    stringResource(R.string.pass_bergamot_tradeoff),
-                    stringResource(R.string.pass_mlkit_tradeoff),
-                ),
-                selectedIndex = if (settings.onDeviceEngine == OnDeviceEngine.BERGAMOT) 0 else 1,
+                selectedIndex = onDeviceIndex,
                 onSelect = { index ->
                     viewModel.update {
                         it.copy(
@@ -1424,6 +1471,12 @@ fun EngineScreen(
                         )
                     }
                 },
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = onDeviceDescriptions[onDeviceIndex],
+                style = Serifu.type.caption,
+                color = c.textSecondary,
             )
         }
 
@@ -1984,6 +2037,11 @@ private fun PillSwatch(alpha: Float) {
 
 @Composable
 fun DebugScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
+    ExpressiveScreen { DebugContent(viewModel, onBack) }
+}
+
+@Composable
+private fun DebugContent(viewModel: HomeViewModel, onBack: () -> Unit) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val app = context.applicationContext as SerifuApp
@@ -2126,6 +2184,11 @@ fun DebugScreen(viewModel: HomeViewModel, onBack: () -> Unit) {
 
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
+    ExpressiveScreen { AboutContent(onBack) }
+}
+
+@Composable
+private fun AboutContent(onBack: () -> Unit) {
     val context = LocalContext.current
     val c = Serifu.colors
     var activeLicense by remember { mutableStateOf<String?>(null) }

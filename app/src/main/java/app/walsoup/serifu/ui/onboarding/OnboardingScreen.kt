@@ -80,21 +80,22 @@ import app.walsoup.serifu.settings.KnownReaders
 import app.walsoup.serifu.ui.components.LaunchableApp
 import app.walsoup.serifu.ui.components.label
 import app.walsoup.serifu.ui.components.rememberLaunchableApps
-import app.walsoup.serifu.ui.design.ActionButton
-import app.walsoup.serifu.ui.design.ActionStyle
-import app.walsoup.serifu.ui.design.BrandLockup
-import app.walsoup.serifu.ui.design.ChipGrid
-import app.walsoup.serifu.ui.design.GroupLabel
-import app.walsoup.serifu.ui.design.Hairline
-import app.walsoup.serifu.ui.design.SectionTitle
-import app.walsoup.serifu.ui.design.SegmentedControl
-import app.walsoup.serifu.ui.design.Serifu
-import app.walsoup.serifu.ui.design.SerifuConfirmDialog
-import app.walsoup.serifu.ui.design.SerifuProgressBar
-import app.walsoup.serifu.ui.design.SerifuSwitch
-import app.walsoup.serifu.ui.design.SerifuTextField
-import app.walsoup.serifu.ui.design.SwitchLine
-import app.walsoup.serifu.ui.design.targetName
+import app.walsoup.serifu.ui.components.ActionButton
+import app.walsoup.serifu.ui.components.ActionStyle
+import app.walsoup.serifu.ui.components.BrandLockup
+import app.walsoup.serifu.ui.components.ExpressiveScreen
+import app.walsoup.serifu.ui.components.ChipGrid
+import app.walsoup.serifu.ui.components.GroupLabel
+import app.walsoup.serifu.ui.components.Hairline
+import app.walsoup.serifu.ui.components.SectionTitle
+import app.walsoup.serifu.ui.components.SegmentedControl
+import app.walsoup.serifu.ui.components.Serifu
+import app.walsoup.serifu.ui.components.SerifuConfirmDialog
+import app.walsoup.serifu.ui.components.SerifuProgressBar
+import app.walsoup.serifu.ui.components.SerifuSwitch
+import app.walsoup.serifu.ui.components.SerifuTextField
+import app.walsoup.serifu.ui.components.SwitchLine
+import app.walsoup.serifu.ui.components.targetName
 import app.walsoup.serifu.ui.home.HomeViewModel
 import app.walsoup.serifu.ui.testpage.TestPageActivity
 import kotlinx.coroutines.launch
@@ -118,6 +119,20 @@ fun OnboardingScreen(
     onBack: () -> Unit,
     onHome: () -> Unit,
     scrollState: ScrollState = rememberScrollState(),
+) {
+    ExpressiveScreen {
+        OnboardingContent(step, viewModel, onStep, onBack, onHome, scrollState)
+    }
+}
+
+@Composable
+private fun OnboardingContent(
+    step: Int,
+    viewModel: HomeViewModel,
+    onStep: (Int) -> Unit,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
+    scrollState: ScrollState,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
