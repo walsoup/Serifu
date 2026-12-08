@@ -338,7 +338,7 @@ class BergamotModelManager(
                         dir = dir,
                         file = file,
                         onBytes = { written ->
-                            val currentTotal = (completedBytes + written.coerceAtMost(fileSize)).coerceAtMost(totalBytes)
+                            val currentTotal = (completedBytes + written.coerceIn(0L, fileSize)).coerceAtMost(totalBytes)
                             _downloadProgress.update {
                                 it + (
                                     key to BergamotDownloadProgress(
@@ -369,7 +369,16 @@ class BergamotModelManager(
                     )
                     completedBytes += fileSize
                 }
-                File(dir, "version.txt").writeText(model.version)
+                // version.txt is informational (the installed listing tolerates
+                // an empty version); a failure to write it must not fail a
+                // download whose files are already verified above.
+                try {
+                    File(dir, "version.txt").writeText(model.version)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to write Bergamot version file", t)
+                }
             } catch (timedOut: TimeoutCancellationException) {
                 val err = DownloadError(DownloadErrorKind.TIMEOUT, "Download timed out")
                 _downloadErrors.update { it + (key to err) }
@@ -392,7 +401,13 @@ class BergamotModelManager(
             } finally {
                 _downloadProgress.update { it - key }
                 _inProgress.update { it - key }
-                refreshInstalled()
+                // A scan failure here must never mask the download outcome or
+                // escape into the caller's scope as an uncaught crash.
+                try {
+                    refreshInstalled()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to refresh installed Bergamot models", t)
+                }
             }
         }
     }
@@ -422,53 +437,75 @@ class BergamotModelManager(
         return dir
     }
 
+    /**
+     * Re-scan filesDir for installed models. Never throws: callers invoke this
+     * from UI LaunchedEffects and coroutine finally blocks, so a transient I/O
+     * failure (a file deleted or being written mid-scan, an unreadable
+     * version.txt) must leave the previous snapshot in place instead of
+     * crashing the caller and must not fail an otherwise completed download.
+     */
     fun refreshInstalled() {
-        if (!rootDir.isDirectory) {
-            _ready.value = emptySet()
-            _installed.value = emptyList()
-            return
-        }
-        val installed = ArrayList<BergamotInstalledModel>()
-        val ready = HashSet<String>()
-        rootDir.listFiles()?.forEach { pairDir ->
-            if (!pairDir.isDirectory) return@forEach
-            val pair = parsePairFolder(pairDir.name) ?: return@forEach
-            val (from, to) = pair
-            pairDir.listFiles()?.forEach { archDir ->
-                if (!archDir.isDirectory) return@forEach
-                val files = archDir.listFiles()?.filter { it.isFile && it.name != "version.txt" }.orEmpty()
-                if (files.none { fileTypeFromName(it.name) == "model" } ||
-                    files.none { fileTypeFromName(it.name) == "lex" }) return@forEach
-                val hasVocab = files.any { fileTypeFromName(it.name) == "vocab" } ||
-                    (files.any { fileTypeFromName(it.name) == "srcvocab" } && files.any { fileTypeFromName(it.name) == "trgvocab" })
-                if (!hasVocab) return@forEach
-                val version = File(archDir, "version.txt").takeIf { it.isFile }?.readText()?.trim().orEmpty()
-                val bytes = files.sumOf { it.length() }
-                installed += BergamotInstalledModel(from, to, archDir.name, version, bytes)
-                ready += storageKey(from, to, archDir.name)
+        try {
+            if (!rootDir.isDirectory) {
+                _ready.value = emptySet()
+                _installed.value = emptyList()
+                return
             }
+            val installed = ArrayList<BergamotInstalledModel>()
+            val ready = HashSet<String>()
+            rootDir.listFiles()?.forEach { pairDir ->
+                if (!pairDir.isDirectory) return@forEach
+                val pair = parsePairFolder(pairDir.name) ?: return@forEach
+                val (from, to) = pair
+                pairDir.listFiles()?.forEach { archDir ->
+                    if (!archDir.isDirectory) return@forEach
+                    // Partial downloads (.tmp/.download) are not installed files;
+                    // directLocal() filters them the same way.
+                    val files = archDir.listFiles()?.filter {
+                        it.isFile && it.name != "version.txt" &&
+                            !it.name.endsWith(".tmp") && !it.name.endsWith(".download")
+                    }.orEmpty()
+                    if (files.none { fileTypeFromName(it.name) == "model" } ||
+                        files.none { fileTypeFromName(it.name) == "lex" }) return@forEach
+                    val hasVocab = files.any { fileTypeFromName(it.name) == "vocab" } ||
+                        (files.any { fileTypeFromName(it.name) == "srcvocab" } && files.any { fileTypeFromName(it.name) == "trgvocab" })
+                    if (!hasVocab) return@forEach
+                    val version = runCatching {
+                        File(archDir, "version.txt").takeIf { it.isFile }?.readText()?.trim().orEmpty()
+                    }.getOrDefault("")
+                    val bytes = files.sumOf { it.length() }
+                    installed += BergamotInstalledModel(from, to, archDir.name, version, bytes)
+                    ready += storageKey(from, to, archDir.name)
+                }
+            }
+            _installed.value = installed.sortedWith(compareBy({ it.from }, { it.to }, { it.architecture }))
+            _ready.value = ready
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to refresh installed Bergamot models", t)
         }
-        _installed.value = installed.sortedWith(compareBy({ it.from }, { it.to }, { it.architecture }))
-        _ready.value = ready
     }
 
     fun localPaths(model: ModelFiles): LocalModelPaths {
         val dir = modelDir(model.from, model.to, model.architecture)
         val byType = model.files.associateBy { it.fileType }
-        val modelPath = File(dir, byType.getValue("model").name).absolutePath
-        val shortlistPath = File(dir, byType.getValue("lex").name).absolutePath
+        fun required(type: String): ModelFile = byType[type]
+            ?: throw IllegalStateException(
+                "Bergamot model ${model.pairCode}/${model.architecture} is missing its $type file",
+            )
+        val modelPath = File(dir, required("model").name).absolutePath
+        val shortlistPath = File(dir, required("lex").name).absolutePath
         val shared = byType["vocab"]
         val src = byType["srcvocab"]
         val trg = byType["trgvocab"]
         val srcVocab = when {
             shared != null -> File(dir, shared.name).absolutePath
             src != null -> File(dir, src.name).absolutePath
-            else -> error("missing vocab for ${model.pairCode}")
+            else -> throw IllegalStateException("missing vocab for ${model.pairCode}")
         }
         val trgVocab = when {
             shared != null -> File(dir, shared.name).absolutePath
             trg != null -> File(dir, trg.name).absolutePath
-            else -> error("missing trg vocab for ${model.pairCode}")
+            else -> throw IllegalStateException("missing trg vocab for ${model.pairCode}")
         }
         return LocalModelPaths(modelPath, shortlistPath, srcVocab, trgVocab)
     }
@@ -601,7 +638,9 @@ class BergamotModelManager(
         val hasVocab = files.any { it.fileType == "vocab" } ||
             (files.any { it.fileType == "srcvocab" } && files.any { it.fileType == "trgvocab" })
         if (!hasVocab) return null
-        val version = File(dir, "version.txt").takeIf { it.isFile }?.readText()?.trim().orEmpty()
+        val version = runCatching {
+            File(dir, "version.txt").takeIf { it.isFile }?.readText()?.trim().orEmpty()
+        }.getOrDefault("")
         return ModelFiles(
             from = from,
             to = to,
@@ -726,7 +765,8 @@ class BergamotModelManager(
                     while (true) {
                         coroutineContext.ensureActive()
                         val read = input.read(buffer)
-                        if (read <= 0) break
+                        if (read < 0) break
+                        if (read == 0) continue
                         output.write(buffer, 0, read)
                         total += read
                         val now = System.currentTimeMillis()
@@ -753,7 +793,8 @@ class BergamotModelManager(
                 while (true) {
                     coroutineContext.ensureActive()
                     val read = zstd.read(buffer)
-                    if (read <= 0) break
+                    if (read < 0) break
+                    if (read == 0) continue
                     totalRead += read
                     if (totalRead > maxAllowed) {
                         throw IllegalStateException(
@@ -772,7 +813,8 @@ class BergamotModelManager(
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 val read = input.read(buffer)
-                if (read <= 0) break
+                if (read < 0) break
+                if (read == 0) continue
                 digest.update(buffer, 0, read)
             }
         }
@@ -812,8 +854,8 @@ class BergamotModelManager(
             val current = progress[key]
             when {
                 current != null -> {
-                    downloaded += current.downloadedBytes.coerceAtMost(legBytes)
-                    currentFile = (filesBefore + current.currentFileIndex).coerceAtLeast(1)
+                    downloaded += current.downloadedBytes.coerceIn(0L, legBytes)
+                    currentFile = filesBefore + current.currentFileIndex.coerceIn(0, legFiles)
                     stage = current.stage
                     activeKey = key
                 }
@@ -827,7 +869,7 @@ class BergamotModelManager(
         val files = totalFiles.coerceAtLeast(1)
         return BergamotDownloadProgress(
             key = activeKey,
-            downloadedBytes = downloaded.coerceAtMost(totalBytes),
+            downloadedBytes = downloaded.coerceIn(0L, totalBytes),
             totalBytes = totalBytes,
             currentFileIndex = currentFile.coerceIn(1, files),
             totalFiles = files,

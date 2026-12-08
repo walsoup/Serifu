@@ -73,13 +73,21 @@ open class BergamotTranslationEngine(
 
     suspend fun prewarm(source: SourceLanguage, target: String) {
         if (!BergamotNative.available) return
-        val route = models.resolveRoute(source.tag, target, variant(), allowFetch = false) ?: return
-        if (!models.isRouteReady(route)) return
-        onNativeThread {
-            evictIdleLocked(clock())
-            withTimeout(Tuning.BERGAMOT_LOAD_TIMEOUT_MS) {
-                ensureSlot(route)
+        // Best-effort warm-up of a just-completed model: a load failure (missing
+        // files, native load returning 0) must never crash the caller.
+        try {
+            val route = models.resolveRoute(source.tag, target, variant(), allowFetch = false) ?: return
+            if (!models.isRouteReady(route)) return
+            onNativeThread {
+                evictIdleLocked(clock())
+                withTimeout(Tuning.BERGAMOT_LOAD_TIMEOUT_MS) {
+                    ensureSlot(route)
+                }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            Log.w(TAG, "Bergamot prewarm failed", t)
         }
     }
 
@@ -245,8 +253,17 @@ open class BergamotTranslationEngine(
             existing.usedAt = clock()
             return existing
         }
-        existing?.free()
-        slot = null
+        if (existing != null) {
+            // Null the slot before freeing: if free() fails, a retry must not
+            // free the same native handle twice (a native double-free aborts
+            // the process and cannot be caught).
+            slot = null
+            try {
+                existing.free()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to free previous Bergamot slot", t)
+            }
+        }
         val started = clock()
         val created = when (route) {
             is ModelRoute.Direct -> {
@@ -282,8 +299,12 @@ open class BergamotTranslationEngine(
     private fun evictIdleLocked(now: Long) {
         val current = slot ?: return
         if (now - current.usedAt >= Tuning.TRANSLATOR_IDLE_MS) {
-            current.free()
             slot = null
+            try {
+                current.free()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to evict idle Bergamot slot", t)
+            }
         }
     }
 
@@ -308,7 +329,10 @@ open class BergamotTranslationEngine(
             val handle: Long,
             override var usedAt: Long,
         ) : Slot() {
-            override fun free() = BergamotNative.free(handle)
+            private val freed = AtomicBoolean(false)
+            override fun free() {
+                if (freed.compareAndSet(false, true)) BergamotNative.free(handle)
+            }
         }
 
         class Pivot(
@@ -317,7 +341,9 @@ open class BergamotTranslationEngine(
             val second: Long,
             override var usedAt: Long,
         ) : Slot() {
+            private val freed = AtomicBoolean(false)
             override fun free() {
+                if (!freed.compareAndSet(false, true)) return
                 BergamotNative.free(first)
                 BergamotNative.free(second)
             }
