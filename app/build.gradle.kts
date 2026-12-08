@@ -35,8 +35,8 @@ android {
         applicationId = "app.walsoup.serifu"
         minSdk = 30
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.0.0-beta.1"
+        versionCode = 11
+        versionName = "1.0.0-beta.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
