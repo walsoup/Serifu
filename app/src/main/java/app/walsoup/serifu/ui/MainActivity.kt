@@ -25,7 +25,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        pendingNavRoute = Routes.allowed(intent?.getStringExtra(EXTRA_NAV_ROUTE))
+        // The intent outlives a rotation; following it again would reopen a screen the user left.
+        if (savedInstanceState == null) {
+            pendingNavRoute = Routes.allowed(intent?.getStringExtra(EXTRA_NAV_ROUTE))
+        }
         val app = application as SerifuApp
         setContent {
             val settings by app.settingsRepository.settings.collectAsStateWithLifecycle()

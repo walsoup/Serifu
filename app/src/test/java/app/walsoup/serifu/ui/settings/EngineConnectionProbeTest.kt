@@ -81,4 +81,37 @@ class EngineConnectionProbeTest {
         )
         assertEquals(EngineProbeResult.Failed, result)
     }
+
+    @Test
+    fun modelsThatRefuseMaxTokensStillPass() = runBlocking {
+        val bodies = mutableListOf<String>()
+        val result = probeEngineConnection(
+            endpoint = "",
+            apiKey = "sk-test",
+            model = "o4-mini",
+            transport = { _, _, body ->
+                bodies += body
+                ProbeHttpResponse(if ("max_tokens" in body) 400 else 200)
+            },
+        )
+        assertTrue(result is EngineProbeResult.Ok)
+        assertEquals(2, bodies.size)
+    }
+
+    @Test
+    fun leavingTheScreenIsNotReportedAsAFailedConnection() {
+        try {
+            runBlocking {
+                probeEngineConnection(
+                    endpoint = "",
+                    apiKey = "",
+                    model = "gpt-4o-mini",
+                    transport = { _, _, _ -> throw kotlinx.coroutines.CancellationException("left") },
+                )
+            }
+            org.junit.Assert.fail("expected cancellation")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            assertEquals("left", cancelled.message)
+        }
+    }
 }

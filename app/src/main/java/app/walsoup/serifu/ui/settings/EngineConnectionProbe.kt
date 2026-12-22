@@ -1,7 +1,9 @@
 package app.walsoup.serifu.ui.settings
 
 import app.walsoup.serifu.ml.buildRemoteRequestUrl
+import app.walsoup.serifu.ml.useCancellable
 import app.walsoup.serifu.settings.isGeminiEndpoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -35,6 +37,8 @@ data class EngineProbeRequest(
     val url: String,
     val headers: Map<String, String>,
     val body: String,
+    /** Sent once if [body] gets a 400: reasoning models refuse `max_tokens`. */
+    val plainBody: String? = null,
 )
 
 /** Pure request builder: a tiny "hi" prompt using the configured model. */
@@ -59,6 +63,7 @@ internal fun buildProbeRequest(endpoint: String, apiKey: String, model: String):
                 if (key.isNotBlank()) put("Authorization", "Bearer $key")
             },
             body = """{"model":"${jsonEscape(useModel)}","messages":[{"role":"user","content":"hi"}],"max_tokens":1}""",
+            plainBody = """{"model":"${jsonEscape(useModel)}","messages":[{"role":"user","content":"hi"}]}""",
         )
     }
 }
@@ -97,10 +102,16 @@ suspend fun probeEngineConnection(
     clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ): EngineProbeResult = try {
     val request = buildProbeRequest(endpoint, apiKey, model)
-    val start = clockMs()
-    val response = transport(request.url, request.headers, request.body)
+    var start = clockMs()
+    var response = transport(request.url, request.headers, request.body)
+    if (response.code == 400 && request.plainBody != null) {
+        start = clockMs()
+        response = transport(request.url, request.headers, request.plainBody)
+    }
     val latency = (clockMs() - start).coerceAtLeast(0L)
     if (response.code in 200..299) EngineProbeResult.Ok(latency) else EngineProbeResult.HttpError(response.code)
+} catch (cancelled: CancellationException) {
+    throw cancelled
 } catch (_: Exception) {
     EngineProbeResult.Failed
 }
@@ -117,11 +128,9 @@ private suspend fun defaultProbeTransport(
         doOutput = true
         headers.forEach { (name, value) -> setRequestProperty(name, value) }
     }
-    try {
+    connection.useCancellable {
         connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         ProbeHttpResponse(connection.responseCode)
-    } finally {
-        connection.disconnect()
     }
 }
 

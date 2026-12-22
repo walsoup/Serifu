@@ -26,6 +26,13 @@
     <string name="book_status_failed">%1$d/%2$d · Failed</string>
     <string name="book_notif_channel_name">Book translation</string>
     <string name="book_notif_title">Serifu</string>
+    <string name="book_notif_preparing">Preparing…</string>
+    <string name="book_importing">Importing…</string>
+    <string name="book_import_failed">Couldn’t import that. The file may be damaged, locked, or have no images.</string>
+    <string name="book_start_refused">Imported. Tap Resume to translate it.</string>
+    <string name="book_error_model">Download the %1$s model in Languages, then resume.</string>
+    <string name="book_error_generic">Translation stopped. Resume to try again.</string>
+    <string name="book_export_failed">Export failed. Nothing was saved.</string>
     <string name="book_notif_progress">Translating %1$s · %2$d/%3$d</string>
     <string name="book_reader_tap_hint">Tap a page to toggle original</string>
     <string name="book_reader_original_badge">Original</string>

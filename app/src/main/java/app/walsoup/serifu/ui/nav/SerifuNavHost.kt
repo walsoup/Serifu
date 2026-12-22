@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
@@ -84,6 +85,9 @@ fun SerifuNavHost(
         HomeViewModel(app.settingsRepository)
     }
     val nav = rememberNavController()
+    // Finishing onboarding flips the flag while this graph is on screen. A new start
+    // destination would rebuild the graph under the navigation to Home.
+    val startDestination = rememberSaveable { Routes.start(onboardingDone) }
     LaunchedEffect(pendingRoute) {
         val route = pendingRoute
         if (route.isNullOrBlank()) return@LaunchedEffect
@@ -113,7 +117,7 @@ fun SerifuNavHost(
     val predictiveNavSpec = tween<IntOffset>(280, easing = LinearEasing)
     NavHost(
         navController = nav,
-        startDestination = Routes.start(onboardingDone),
+        startDestination = startDestination,
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),

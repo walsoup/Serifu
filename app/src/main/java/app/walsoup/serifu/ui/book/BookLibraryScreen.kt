@@ -1,5 +1,8 @@
 package app.walsoup.serifu.ui.book
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -30,6 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,11 +83,47 @@ private fun BookLibraryContent(
     var jobs by remember { mutableStateOf<List<BookJob>>(emptyList()) }
     var deleteTarget by remember { mutableStateOf<BookJob?>(null) }
 
-    fun reload() {
-        jobs = store.listAll()
+    var importing by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<Int?>(null) }
+
+    suspend fun reload() {
+        jobs = withContext(Dispatchers.IO) { store.listAll() }
     }
 
-    LaunchedEffect(Unit) { reload() }
+    // The progress notification carries the Cancel button, and Android 13+ hides it until
+    // allowed. Translation runs either way, so the answer is not awaited.
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {}
+
+    fun startBook(id: String): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return BookTranslationService.start(context, id)
+    }
+
+    fun import(ingest: () -> BookJob?) {
+        if (importing) return
+        importing = true
+        notice = null
+        scope.launch {
+            try {
+                val job = withContext(Dispatchers.IO) { ingest() }
+                notice = when {
+                    job == null -> R.string.book_import_failed
+                    !startBook(job.id) -> R.string.book_start_refused
+                    else -> null
+                }
+                reload()
+            } finally {
+                importing = false
+            }
+        }
+    }
+
     LaunchedEffect(runningJobId) {
         reload()
         while (runningJobId != null) {
@@ -93,44 +135,25 @@ private fun BookLibraryContent(
     val imagesLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            val job = withContext(Dispatchers.IO) { BookIngestor.ingestImages(context, uris, store) }
-            if (job != null) {
-                BookTranslationService.start(context, job.id)
-                reload()
-            }
-        }
+        if (uris.isNotEmpty()) import { BookIngestor.ingestImages(context, uris, store) }
     }
 
     val folderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { treeUri ->
-        if (treeUri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val job = withContext(Dispatchers.IO) { BookIngestor.ingestFolder(context, treeUri, store) }
-            if (job != null) {
-                BookTranslationService.start(context, job.id)
-                reload()
-            }
-        }
+        if (treeUri != null) import { BookIngestor.ingestFolder(context, treeUri, store) }
     }
 
     val archiveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val job = withContext(Dispatchers.IO) {
+        if (uri != null) {
+            import {
                 when {
                     BookIngestor.isPdfUri(context, uri) -> BookIngestor.ingestPdf(context, uri, store)
                     BookIngestor.isCbzUri(context, uri) -> BookIngestor.ingestCbz(context, uri, store)
                     else -> null
                 }
-            }
-            if (job != null) {
-                BookTranslationService.start(context, job.id)
-                reload()
             }
         }
     }
@@ -175,6 +198,21 @@ private fun BookLibraryContent(
                 value = stringResource(R.string.book_pick_pages),
                 onClick = { imagesLauncher.launch(arrayOf("image/*")) },
             )
+            val message = if (importing) R.string.book_importing else notice
+            if (message != null) {
+                Text(
+                    text = stringResource(message),
+                    style = t.caption,
+                    color = if (notice == R.string.book_import_failed) c.primaryText else c.textSecondary,
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            if (importing) {
+                Spacer(Modifier.height(8.dp))
+                SerifuProgressBar(progress = null)
+            }
             SectionTitle(stringResource(R.string.book_section_library))
             Hairline()
         }
@@ -190,13 +228,14 @@ private fun BookLibraryContent(
             }
         } else {
             items(jobs, key = { it.id }) { job ->
-                val isRunning = runningJobId == job.id || job.status == BookJobStatus.RUNNING
+                // The file can still say RUNNING after the process died; only the service knows.
+                val isRunning = runningJobId == job.id
                 BookJobRow(
                     job = job,
                     isRunning = isRunning,
                     onOpen = { onOpenBook(job.id) },
                     onCancel = { BookTranslationService.cancel(context) },
-                    onResume = { BookTranslationService.start(context, job.id) },
+                    onResume = { startBook(job.id) },
                     onDelete = { deleteTarget = job },
                 )
                 Hairline()
@@ -217,9 +256,11 @@ private fun BookLibraryContent(
                 if (runningJobId == target.id) {
                     BookTranslationService.cancel(context)
                 }
-                store.delete(target.id)
                 deleteTarget = null
-                reload()
+                scope.launch {
+                    withContext(Dispatchers.IO) { store.delete(target.id) }
+                    reload()
+                }
             },
             onDismiss = { deleteTarget = null },
         )
@@ -267,6 +308,13 @@ private fun BookJobRow(
                     style = t.monoSmall,
                     color = if (isRunning) c.primaryText else c.textSecondary,
                 )
+                if (!isRunning && job.status == BookJobStatus.FAILED && job.errorMessage != null) {
+                    Text(
+                        text = job.errorMessage,
+                        style = t.caption,
+                        color = c.textSecondary,
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -276,7 +324,7 @@ private fun BookJobRow(
                         selected = false,
                         onClick = onCancel,
                     )
-                } else if (job.canResume && !job.isDone) {
+                } else if (job.canResume) {
                     Pill(
                         text = stringResource(R.string.book_action_resume),
                         selected = true,

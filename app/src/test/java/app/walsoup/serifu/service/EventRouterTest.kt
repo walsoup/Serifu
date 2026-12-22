@@ -183,4 +183,20 @@ class EventRouterTest {
         assertEquals("app.mihon", next.foregroundPackage)
         assertFalse(next.obscured)
     }
+
+    @Test
+    fun statusBarRedrawsDoNotObscureThePage() {
+        val reading = EventRouter.State(foregroundPackage = "app.mihon", reader = true)
+        for (pkg in listOf("com.android.systemui", "com.ime")) {
+            for (type in listOf(
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            )) {
+                val next = router.reduce(
+                    reading, type, pkg, "android.widget.FrameLayout", readers, "app.walsoup.serifu", "com.ime",
+                )
+                assertEquals("$pkg type=$type", reading, next)
+            }
+        }
+    }
 }

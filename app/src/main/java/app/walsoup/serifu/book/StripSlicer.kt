@@ -19,6 +19,10 @@ object StripSlicer {
     const val DEFAULT_MAX_ASPECT_RATIO = 3
     const val DEFAULT_OVERLAP_PX = 160
 
+    /** True when a page is a long vertical strip rather than a normal page. */
+    fun isStrip(width: Int, height: Int): Boolean =
+        height.toLong() > width.toLong() * DEFAULT_MAX_ASPECT_RATIO
+
     fun computeSlices(
         width: Int,
         height: Int,
@@ -139,11 +143,14 @@ object StripSlicer {
 
     private fun offsetLine(line: OcrLine, yOffset: Int): OcrLine {
         if (yOffset == 0) return line
-        val b = line.box
         return line.copy(
-            box = IntRect(b.left, b.top + yOffset, b.right, b.bottom + yOffset),
+            box = offsetRect(line.box, yOffset),
+            symbolBoxes = line.symbolBoxes.map { offsetRect(it, yOffset) },
         )
     }
+
+    private fun offsetRect(rect: IntRect, dy: Int): IntRect =
+        IntRect(rect.left, rect.top + dy, rect.right, rect.bottom + dy)
 
     private fun iou(a: IntRect, b: IntRect): Float {
         val interLeft = max(a.left, b.left)

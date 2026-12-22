@@ -39,11 +39,13 @@ data class BookJob(
     val totalPages: Int get() = pageNames.size
     val completedCount: Int get() = completedPages.size
     val isDone: Boolean get() = status == BookJobStatus.COMPLETED
-    val canResume: Boolean
-        get() = status == BookJobStatus.PAUSED ||
-            status == BookJobStatus.CANCELLED ||
-            status == BookJobStatus.FAILED ||
-            status == BookJobStatus.QUEUED
+
+    /**
+     * Any unfinished job can be resumed. That includes RUNNING: if the process died
+     * mid-job the file still says so, and only the service knows what is really live
+     * (see [BookTranslationService.runningJobId]).
+     */
+    val canResume: Boolean get() = !isDone
 
     fun nextPendingPageIndex(): Int? = pageNames.indices.firstOrNull { it !in completedPages }
 }
@@ -73,6 +75,16 @@ class BookJobStore(private val booksRoot: File) {
             target.writeText(tmp.readText())
             tmp.delete()
         }
+    }
+
+    /**
+     * Saves [job] only while its book still exists, so a job that outlives a delete
+     * cannot bring the folder back. Returns false when the book is gone.
+     */
+    fun update(job: BookJob): Boolean {
+        if (!jobFile(job.id).exists()) return false
+        save(job)
+        return true
     }
 
     fun load(id: String): BookJob? {

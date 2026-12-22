@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.res.ResourcesCompat
 import app.walsoup.serifu.R
 import app.serifu.core.model.LetteringFont
+import java.util.concurrent.ConcurrentHashMap
 
 object SerifuFonts {
     @Composable
@@ -24,7 +25,8 @@ object SerifuFonts {
 }
 
 object OverlayTypefaces {
-    private val loaded = HashMap<Int, Typeface>()
+    /** Pages are laid out on Default while previews draw on Main. */
+    private val loaded = ConcurrentHashMap<Int, Typeface>()
 
     fun of(context: Context, font: LetteringFont): Typeface = load(
         context,

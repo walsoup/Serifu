@@ -133,4 +133,31 @@ class RemoteAiTranslationEngineTest {
             buildRemoteRequestUrl("https://example.com/v1/chat/completions", "sk-test"),
         )
     }
+
+    @Test
+    fun engineAndSettingsAgreeOnWhatIsConfigured() {
+        // An OpenAI endpoint without a key was "ready" here and "key needed" in the UI.
+        val keyless = Settings(aiApiKey = "", aiEndpoint = "https://api.openai.com/v1")
+        assertFalse(RemoteAiTranslationEngine(settingsProvider = { keyless }).isConfigured())
+    }
+
+    @Test
+    fun rejectedOptionalParametersAreDroppedOneAtATime() {
+        val start = CallOptions(effort = "none")
+        val low = start.withoutRejected(400, "Unsupported value: 'reasoning_effort' does not support 'none'")
+        assertEquals(CallOptions(effort = "low"), low)
+        val noEffort = low!!.withoutRejected(400, "Unrecognized request argument: reasoning_effort")
+        assertEquals(CallOptions(), noEffort)
+        val noTemperature = noEffort!!.withoutRejected(400, "Unsupported value: 'temperature' does not support 0.2")
+        assertEquals(CallOptions(temperature = false), noTemperature)
+        val plain = noTemperature!!.withoutRejected(422, "response_format is not permitted")
+        assertEquals(CallOptions(temperature = false, jsonMode = false), plain)
+        assertEquals(null, plain!!.withoutRejected(400, "temperature response_format reasoning_effort"))
+    }
+
+    @Test
+    fun otherErrorsAreNotRetried() {
+        assertEquals(null, CallOptions().withoutRejected(401, "invalid key, temperature"))
+        assertEquals(null, CallOptions().withoutRejected(400, "context length exceeded"))
+    }
 }

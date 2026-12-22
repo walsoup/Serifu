@@ -100,10 +100,39 @@ class BergamotModelManager(
 
     init {
         rootDir.mkdirs()
+        renameLowercaseChineseFolders()
         if (refreshOnInit) refreshInstalled()
     }
 
+    /**
+     * Builds before 1.0.0 stored Chinese models under `zh-hans-…`, which
+     * [localRoute] never looks up. Rename them so nobody downloads them twice.
+     */
+    private fun renameLowercaseChineseFolders() {
+        try {
+            rootDir.listFiles()?.forEach { dir ->
+                val fixed = dir.name.replace("zh-hans", "zh-Hans").replace("zh-hant", "zh-Hant")
+                if (fixed == dir.name || !dir.isDirectory) return@forEach
+                if (!dir.renameTo(File(rootDir, fixed))) Log.w(TAG, "Could not rename ${dir.name} to $fixed")
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to migrate Chinese model folders", t)
+        }
+    }
+
     fun isOnWifi(): Boolean = onWifi()
+
+    /**
+     * True for a leftover Lite model whose pair also ships a Full one. Many
+     * pairs only ship `tiny`; there it is the model in use, not a leftover.
+     */
+    fun isUnusedLite(model: BergamotInstalledModel): Boolean =
+        model.architecture == LITE_ARCHITECTURE && fullModelExists(model.from, model.to)
+
+    private fun fullModelExists(from: String, to: String): Boolean {
+        val pair = cache?.catalog?.pair(from, to) ?: return false
+        return BergamotCatalog.hasPreferredArchitecture(ModelVariant.FULL, pair.architectures)
+    }
 
     fun routeStorageKeys(route: ModelRoute): List<String> = when (route) {
         is ModelRoute.Direct -> listOf(storageKey(route.model.from, route.model.to, route.model.architecture))
@@ -573,13 +602,7 @@ class BergamotModelManager(
             readTimeout = Tuning.BERGAMOT_CATALOG_TIMEOUT_MS.toInt()
             instanceFollowRedirects = true
         }
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
-            try {
-                connection.disconnect()
-            } catch (_: Throwable) {
-            }
-        }
-        try {
+        connection.useCancellable {
             val responseCode = connection.responseCode
             if (responseCode !in 200..299) {
                 throw IOException(
@@ -587,9 +610,6 @@ class BergamotModelManager(
                 )
             }
             connection.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            cancelHandle?.dispose()
-            connection.disconnect()
         }
     }
 
@@ -618,7 +638,12 @@ class BergamotModelManager(
             ?.map { it.name }
             ?.toSet()
             .orEmpty()
-        val architecture = BergamotCatalog.resolveArchitecture(variant, architectures, allowFallback = false) ?: return null
+        // Pairs such as en→id only ship `tiny`: refusing it would download a model
+        // and then never run it. A Lite leftover is skipped only when the catalog
+        // says a Full model exists for the pair.
+        val architecture = BergamotCatalog.resolveArchitecture(variant, architectures, allowFallback = false)
+            ?: BergamotCatalog.resolveArchitecture(variant, architectures).takeIf { !fullModelExists(from, to) }
+            ?: return null
         val dir = File(pairDir, architecture)
         val files = dir.listFiles()?.mapNotNull { file ->
             if (!file.isFile || file.name == "version.txt") return@mapNotNull null
@@ -744,13 +769,7 @@ class BergamotModelManager(
             readTimeout = Tuning.BERGAMOT_DOWNLOAD_TIMEOUT_MS.toInt()
             instanceFollowRedirects = true
         }
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
-            try {
-                connection.disconnect()
-            } catch (_: Throwable) {
-            }
-        }
-        try {
+        connection.useCancellable {
             val responseCode = connection.responseCode
             if (responseCode !in 200..299) {
                 throw IOException(
@@ -778,9 +797,6 @@ class BergamotModelManager(
                     onBytes(total)
                 }
             }
-        } finally {
-            cancelHandle?.dispose()
-            connection.disconnect()
         }
     }
 
@@ -883,6 +899,7 @@ class BergamotModelManager(
 
     private companion object {
         const val TAG = "BergamotModels"
+        const val LITE_ARCHITECTURE = "tiny"
     }
 
     data class LocalModelPaths(

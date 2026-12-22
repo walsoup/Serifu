@@ -74,11 +74,36 @@ object BubbleRegionEstimator {
             ((coverRect.bottom + scale - 1) / scale).coerceIn(0, quarter.height),
         )
 
-        // Primary attempt: modal background inside unionQ.
+        // Primary attempt: modal background inside unionQ. Seed only from the
+        // central inset of the glyph box: when glyphs fill a tiny oval, the
+        // box corners lie outside the oval curve and outside seeds flood the
+        // surrounding paper instead of the bubble interior.
+        val seedQ = IntRect(
+            unionQ.left + unionQ.width / 4,
+            unionQ.top + unionQ.height / 4,
+            unionQ.right - unionQ.width / 4,
+            unionQ.bottom - unionQ.height / 4,
+        ).takeIf { !it.isEmpty } ?: unionQ
         val primaryBg = backgroundLevel(quarter, unionQ)
         var flooded = primaryBg?.let { bg ->
             flood(quarter, bound, bg, unionQ, coverQ, unionRect, charSizePx, scale, full, rgb) { x, y ->
-                unionQ.contains(x, y)
+                seedQ.contains(x, y)
+            }
+        }
+
+        // Leak-suspect primary (flood escaped through a pen-lift/thin-outline
+        // gap and filled surrounding paper to the search bound): retry with
+        // gap bridging, which seals short wall gaps along rows/columns. Keep
+        // whichever mask is smaller; legitimate bound-clipped bubbles keep
+        // their primary mask because bridging cannot shrink them.
+        if (flooded != null && isBoundLeakSuspect(flooded.mask, bound, unionQ)) {
+            val bridged = primaryBg?.let { bg ->
+                flood(quarter, bound, bg, unionQ, coverQ, unionRect, charSizePx, scale, full, rgb, bridgeGapQ = 3) { x, y ->
+                    seedQ.contains(x, y)
+                }
+            }
+            if (bridged != null && maskBoxArea(bridged.mask) < maskBoxArea(flooded.mask)) {
+                flooded = bridged
             }
         }
 
@@ -108,7 +133,7 @@ object BubbleRegionEstimator {
         if (flooded == null || hugsGlyphs(flooded.mask, unionRect, charSizePx, scale)) {
             val bridgedPrimary = primaryBg?.let { bg ->
                 flood(quarter, bound, bg, unionQ, coverQ, unionRect, charSizePx, scale, full, rgb, bridgeGapQ = 3) { x, y ->
-                    unionQ.contains(x, y)
+                    seedQ.contains(x, y)
                 }
             }
             if (bridgedPrimary != null && !hugsGlyphs(bridgedPrimary.mask, unionRect, charSizePx, scale)) {
@@ -430,30 +455,39 @@ object BubbleRegionEstimator {
         var tail = 0
         fun index(x: Int, y: Int): Int = (y - bound.top) * w + (x - bound.left)
 
+        // Wall exemption shrinks the cover box by 2 cells: glyphs filling a
+        // tiny bubble put its outline on the cover edge, and exempting edge
+        // cells let the flood cross the outline there.
+        val exemptQ = IntRect(coverQ.left + 2, coverQ.top + 2, coverQ.right - 2, coverQ.bottom - 2)
+            .takeIf { !it.isEmpty } ?: coverQ
+
         fun isFullResWall(qx: Int, qy: Int): Boolean {
             val f = full ?: return false
             // Never block cells inside the OCR text + attached furigana box (those hold glyphs).
-            if (coverQ.contains(qx, qy)) return false
+            if (exemptQ.contains(qx, qy)) return false
             val fx0 = qx * scale
             val fy0 = qy * scale
             val fx1 = min(fx0 + scale, f.width)
             val fy1 = min(fy0 + scale, f.height)
             var contrastPixels = 0
+            var softSum = 0f
             val strongDelta = (Tuning.WALL_FULL_RES_DELTA * 1.4f).coerceAtMost(0.45f)
             val softDelta = (Tuning.WALL_FULL_RES_DELTA * 0.85f).coerceAtLeast(0.22f)
+            val sumDelta = softDelta * 0.7f
             for (fy in fy0 until fy1) {
                 for (fx in fx0 until fx1) {
                     val delta = abs(f[fx, fy] / 255f - bg)
                     // A single crisp dark/bright pixel or 2+ antialiased border
                     // pixels blocks 1px curved pen strokes without pinhole leaks.
                     if (delta >= strongDelta) return true
-                    if (delta >= softDelta) {
-                        contrastPixels++
-                        if (contrastPixels >= Tuning.WALL_FULL_RES_MIN_PIXELS) return true
-                    }
+                    if (delta >= softDelta) contrastPixels++
+                    if (delta >= sumDelta) softSum += delta
                 }
             }
-            return false
+            // Thin gray outlines (single soft pixel per block) still seal when
+            // their combined soft contrast is substantial.
+            return contrastPixels >= Tuning.WALL_FULL_RES_MIN_PIXELS ||
+                softSum >= Tuning.WALL_FULL_RES_SUM_MIN
         }
 
         fun rawMatches(x: Int, y: Int): Boolean {
@@ -869,14 +903,82 @@ object BubbleRegionEstimator {
         return ColorSampler.modalMedianArgb(samples)
     }
 
+    /** Area of the mask's bounding box; an empty mask counts as unbounded. */
+    private fun maskBoxArea(mask: RowSpans): Long {
+        val box = mask.boundingBox() ?: return Long.MAX_VALUE
+        return box.width.toLong() * box.height.toLong()
+    }
+
+    /** True when [mask] fills to the search bound far beyond the glyph union (escaped flood). */
+    private fun isBoundLeakSuspect(mask: RowSpans, bound: IntRect, unionQ: IntRect): Boolean {
+        val box = mask.boundingBox() ?: return false
+        val touchesBound = box.left <= bound.left + 1 || box.top <= bound.top + 1 ||
+            box.right >= bound.right - 1 || box.bottom >= bound.bottom - 1
+        if (!touchesBound) return false
+        val unionArea = unionQ.width.toLong() * unionQ.height.toLong()
+        return unionArea > 0 && box.width.toLong() * box.height.toLong() > unionArea * 4
+    }
+
     /** The flood followed the strokes. A balloon extends past the glyphs. */
     private fun hugsGlyphs(mask: RowSpans, union: IntRect, charSizePx: Float, scale: Int): Boolean {
         val box = mask.boundingBoxFrame() ?: return true
         val slop = min(scale * 2, max(scale, (charSizePx * 0.25f).roundToInt()))
-        return box.left >= union.left - slop &&
+        val within = box.left >= union.left - slop &&
             box.top >= union.top - slop &&
             box.right <= union.right + slop &&
             box.bottom <= union.bottom + slop
+        if (!within) return false
+        // Filled glyph boxes (a couple of giant glyphs) are the only tight
+        // masks accepted below: wide trapped pockets on art (bars inset from
+        // a large text box) can also taper and sit strictly inside.
+        val filledBox = union.width <= charSizePx * 1.6f && union.height <= charSizePx * 3.2f
+        if (!filledBox) return true
+        // A tight mask that tapers on all four edges is a genuine small oval
+        // interior (glyphs fill it), not paper trapped in the glyph box: the
+        // trapped shape keeps full-width top/bottom rows and full-height sides.
+        if (isOvalTapered(mask)) return false
+        // A mask strictly inside the glyph box was sealed by a wall ring that
+        // closes inside the box on every side (a filled tiny oval's outline);
+        // trapped paper pockets reach the box edges instead.
+        val strictlyInside = box.left >= union.left + scale && box.top >= union.top + scale &&
+            box.right <= union.right - scale && box.bottom <= union.bottom - scale
+        return !strictlyInside
+    }
+
+    /** True when the mask's first/last rows and first/last columns are all short (ellipse tips). */
+    private fun isOvalTapered(mask: RowSpans): Boolean {
+        val box = mask.boundingBox() ?: return false
+        fun rowWidth(absY: Int): Int {
+            val local = absY - mask.y0
+            if (local !in 0 until mask.height) return 0
+            val segs = mask.segmentsOf(local)
+            var width = 0
+            var i = 0
+            while (i + 1 < segs.size) {
+                if (segs[i + 1] >= segs[i]) width += segs[i + 1] - segs[i] + 1
+                i += 2
+            }
+            return width
+        }
+        fun columnHeight(absX: Int): Int {
+            var count = 0
+            for (local in 0 until mask.height) {
+                val segs = mask.segmentsOf(local)
+                var i = 0
+                while (i + 1 < segs.size) {
+                    if (absX in segs[i]..segs[i + 1]) {
+                        count++
+                        break
+                    }
+                    i += 2
+                }
+            }
+            return count
+        }
+        return rowWidth(box.top) <= box.width * 0.85 &&
+            rowWidth(box.bottom - 1) <= box.width * 0.85 &&
+            columnHeight(box.left) <= box.height * 0.85 &&
+            columnHeight(box.right - 1) <= box.height * 0.85
     }
 
     /**

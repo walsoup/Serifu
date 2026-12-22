@@ -1,7 +1,6 @@
 package app.walsoup.serifu.coordinator
 
 import android.content.Context
-import android.util.TypedValue
 import app.walsoup.serifu.capture.BitmapRgb
 import app.walsoup.serifu.capture.CapturedFrame
 import app.serifu.core.Tuning
@@ -216,7 +215,4 @@ class PagePipeline(
             else -> Triple(res, elapsed, 0L)
         }
     }
-
-    private fun dp(value: Float): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, metrics).roundToInt()
 }

@@ -3,6 +3,7 @@
 
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,15 @@ struct ModelHandle {
     std::shared_ptr<TranslationModel> model;
 };
 
+// BlockingService is documented as not thread-safe, and the reading overlay and
+// the book importer each call in from their own thread. One lock covers loading
+// and translating; both run marian code with process-wide state.
+std::mutex& marianMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+// Call with marianMutex() held.
 BlockingService& sharedService() {
     static BlockingService service(BlockingService::Config{});
     return service;
@@ -57,29 +67,41 @@ std::vector<std::string> readStrings(JNIEnv* env, jobjectArray input) {
     std::vector<std::string> out;
     out.reserve(static_cast<size_t>(count));
     for (jsize i = 0; i < count; ++i) {
-        auto value = reinterpret_cast<jstring>(env->GetObjectArrayElement(input, i));
+        auto value = reinterpret_cast<jbyteArray>(env->GetObjectArrayElement(input, i));
         if (value == nullptr) {
             out.emplace_back();
             continue;
         }
-        const char* utf = env->GetStringUTFChars(value, nullptr);
-        if (utf == nullptr) {
-            // CheckJNI aborts if ReleaseStringUTFChars is called with a null pointer.
-            env->DeleteLocalRef(value);
-            return {};
+        const jsize length = env->GetArrayLength(value);
+        std::string text(static_cast<size_t>(length), '\0');
+        if (length > 0) {
+            env->GetByteArrayRegion(value, 0, length, reinterpret_cast<jbyte*>(&text[0]));
         }
-        out.emplace_back(utf);
-        env->ReleaseStringUTFChars(value, utf);
+        out.push_back(std::move(text));
         env->DeleteLocalRef(value);
     }
     return out;
 }
 
-jobjectArray toStringArray(JNIEnv* env, const std::vector<Response>& responses) {
-    jclass stringClass = env->FindClass("java/lang/String");
-    jobjectArray out = env->NewObjectArray(static_cast<jsize>(responses.size()), stringClass, nullptr);
+// Returns null with a Java exception pending when an allocation fails.
+jobjectArray toByteArrays(JNIEnv* env, const std::vector<Response>& responses) {
+    jclass byteArrayClass = env->FindClass("[B");
+    if (byteArrayClass == nullptr) {
+        return nullptr;
+    }
+    jobjectArray out = env->NewObjectArray(static_cast<jsize>(responses.size()), byteArrayClass, nullptr);
+    env->DeleteLocalRef(byteArrayClass);
+    if (out == nullptr) {
+        return nullptr;
+    }
     for (size_t i = 0; i < responses.size(); ++i) {
-        jstring value = env->NewStringUTF(responses[i].target.text.c_str());
+        const std::string& text = responses[i].target.text;
+        const auto length = static_cast<jsize>(text.size());
+        jbyteArray value = env->NewByteArray(length);
+        if (value == nullptr) {
+            return nullptr;
+        }
+        env->SetByteArrayRegion(value, 0, length, reinterpret_cast<const jbyte*>(text.data()));
         env->SetObjectArrayElement(out, static_cast<jsize>(i), value);
         env->DeleteLocalRef(value);
     }
@@ -109,6 +131,7 @@ Java_app_serifu_bergamot_BergamotNative_nativeLoad(
     env->ReleaseStringUTFChars(configYaml, yamlChars);
 
     try {
+        std::lock_guard<std::mutex> lock(marianMutex());
         auto options = parseOptionsFromString(yaml, /*validate=*/false);
         auto handle = std::make_unique<ModelHandle>();
         handle->model = std::make_shared<TranslationModel>(options, /*replicas=*/1);
@@ -140,12 +163,16 @@ Java_app_serifu_bergamot_BergamotNative_nativeTranslate(
             return nullptr;
         }
         std::vector<ResponseOptions> options(sources.size(), defaultOptions());
-        auto responses = sharedService().translateMultiple(
-            modelHandle->model,
-            std::move(sources),
-            options
-        );
-        return toStringArray(env, responses);
+        std::vector<Response> responses;
+        {
+            std::lock_guard<std::mutex> lock(marianMutex());
+            responses = sharedService().translateMultiple(
+                modelHandle->model,
+                std::move(sources),
+                options
+            );
+        }
+        return toByteArrays(env, responses);
     } catch (const std::exception& error) {
         LOGE("nativeTranslate failed: %s", error.what());
         throwRuntime(env, error.what());
@@ -179,13 +206,17 @@ Java_app_serifu_bergamot_BergamotNative_nativeTranslatePivot(
             return nullptr;
         }
         std::vector<ResponseOptions> options(sources.size(), defaultOptions());
-        auto responses = sharedService().pivotMultiple(
-            first->model,
-            second->model,
-            std::move(sources),
-            options
-        );
-        return toStringArray(env, responses);
+        std::vector<Response> responses;
+        {
+            std::lock_guard<std::mutex> lock(marianMutex());
+            responses = sharedService().pivotMultiple(
+                first->model,
+                second->model,
+                std::move(sources),
+                options
+            );
+        }
+        return toByteArrays(env, responses);
     } catch (const std::exception& error) {
         LOGE("nativeTranslatePivot failed: %s", error.what());
         throwRuntime(env, error.what());

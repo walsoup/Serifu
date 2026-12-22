@@ -626,6 +626,11 @@ class RenderingPipelinePixelTest {
             OcrLine("オレもさ", rect(w7, h7, 0.47f, 0.35f, 0.51f, 0.42f), 0.95f, 0f, "ja", emptyList()),
             OcrLine("じゃあ僕の勝ちだ", rect(w7, h7, 0.33f, 0.31f, 0.39f, 0.38f), 0.95f, 0f, "ja", emptyList()),
             OcrLine("2時間しか寝てない!", rect(w7, h7, 0.74f, 0.52f, 0.83f, 0.63f), 0.95f, 0f, "ja", emptyList()),
+            // Scrub SFX inside the sink panel's two small ovals. ML Kit misses
+            // these giant glyphs in the full frame on device; the rescue passes
+            // (half-scale, then native-res tiles) supply lines like these.
+            OcrLine("ゴシ", rect(w7, h7, 0.58f, 0.072f, 0.623f, 0.131f), 0.95f, 0f, "ja", emptyList()),
+            OcrLine("ゴシ", rect(w7, h7, 0.449f, 0.173f, 0.494f, 0.236f), 0.95f, 0f, "ja", emptyList()),
         )
         val tr7 = mapOf(
             "きのうの朝からもう24時間以上ここにいるよ" to "I've been here over 24 hours since yesterday morning.",
@@ -634,12 +639,13 @@ class RenderingPipelinePixelTest {
             "オレもさ" to "Me too.",
             "じゃあ僕の勝ちだ" to "Then I win!",
             "2時間しか寝てない!" to "I've only slept 2 hours!",
+            "ゴシ" to "GOSHI",
         )
         val d7 = LetteringRenderer.bookDensity(w7, h7)
         val (rendered7, page7) = runPipelineAndPaint(bmp7, ocr7, tr7, Settings(), densityOverride = d7)
         savePng(rendered7, "05_real_blackjack_page007_baked.png")
-        assertEquals("expected all 6 real bubbles on page 007", 6, page7.bubbles.size)
-        for (bubble in page7.bubbles) {
+        assertEquals("expected all 8 real bubbles on page 007", 8, page7.bubbles.size)
+        for (bubble in page7.bubbles.filter { it.sourceTextForDebug != "ゴシ" }) {
             assertEquals("page007 real speech bubble '${bubble.sourceTextForDebug}' should classify as DIALOGUE", BubbleKind.DIALOGUE, bubble.kind)
             assertTrue("page007 real speech bubble '${bubble.sourceTextForDebug}' should keep organic clean contour", bubble.clipToClean && bubble.cleanPath != null)
             assertTrue("page007 bubble inside frame X", bubble.patch.left >= 0f && bubble.patch.right <= w7 + 0.5f)
@@ -647,6 +653,31 @@ class RenderingPipelinePixelTest {
             assertNotEquals(0, bubble.fillColor)
             val contrast = ColorSampler.contrastRatio(bubble.fillColor, bubble.textColor)
             assertTrue("page007 WCAG contrast >= 4.5, got $contrast", contrast >= 4.5f)
+        }
+        // The tiny scrub ovals sit on bright sink/mirror art and their glyphs
+        // fill the oval: the flood must stay inside the oval (contained patch,
+        // organic clean contour) instead of leaking into surrounding whites.
+        for (bubble in page7.bubbles.filter { it.sourceTextForDebug == "ゴシ" }) {
+            assertEquals(
+                "page007 ゴシ should classify as DIALOGUE",
+                BubbleKind.DIALOGUE, bubble.kind,
+            )
+            val union = page7.debugClusters.first { it.id == bubble.id }.unionRect
+            // Tiny filled ovals: the romanized word can be wider than the
+            // ribbon interior, so the renderer may expand to a contained
+            // patch instead of clipping to the clean contour. Either way the
+            // patch must stay oval-sized (ratio assert below).
+            assertTrue(
+                "page007 ゴシ should keep organic clean contour or a contained patch: union=$union patch=${bubble.patch} kind=${bubble.kind} clip=${bubble.clipToClean}",
+                bubble.clipToClean || bubble.patch.width() <= union.width * 3f,
+            )
+            val ratio = (bubble.patch.width() * bubble.patch.height()) /
+                (union.width.coerceAtLeast(1) * union.height.coerceAtLeast(1)).toFloat()
+            assertTrue(
+                "page007 ゴシ patch leaked beyond its oval: ratio=$ratio union=$union patch=${bubble.patch}",
+                ratio <= 6f,
+            )
+            assertEquals("GOSHI", bubble.layout.text.toString().trim())
         }
 
         // --- Page 008 ---

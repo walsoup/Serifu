@@ -83,9 +83,9 @@ class SerifuAccessibilityService : AccessibilityService() {
         }
         val bergamotModels = app.bergamotModels
         val mlKit = MlKitTranslationEngine(
-            // Null means the store has not emitted yet. The default is to allow
-            // mobile data; only an explicit opt-in should wait for Wi-Fi.
-            wifiOnly = { app.settingsRepository.settings.value?.wifiOnlyDownloads == true },
+            // Null means the store has not emitted yet. Wi-Fi only is the default,
+            // so nothing may use mobile data before the user's choice is known.
+            wifiOnly = { app.settingsRepository.settings.value?.wifiOnlyDownloads != false },
             isOnUnmeteredNetwork = { NetworkStatus.isUnmetered(applicationContext) },
         )
         val bergamot = BergamotTranslationEngine(
@@ -285,6 +285,14 @@ class SerifuAccessibilityService : AccessibilityService() {
             !className.endsWith("MainActivity") &&
             !className.endsWith("TestPageActivity") &&
             !isCurrentReader
+        // Closing the shade or keyboard opens no window in the reader, so its next
+        // scroll or redraw is the first sign the page is visible again. AUTO is
+        // parked until it hears about it.
+        if (incoming.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            before.obscured && !after.obscured
+        ) {
+            reading.send(Event.ObscuredChanged(obscured = false))
+        }
         when (incoming.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> if (fromReader) {
                 val dx = incoming.scrollDeltaX
@@ -373,12 +381,11 @@ class SerifuAccessibilityService : AccessibilityService() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        @Suppress("DEPRECATION")
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        val action = trimActionFor(level)
+        if (action != TrimAction.NONE) {
             loop?.send(app.serifu.core.coordinator.Event.ConfigurationChanged)
         }
-        @Suppress("DEPRECATION")
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+        if (action == TrimAction.RELEASE_MODELS) {
             // Keep the instance: PagePipeline and TranslationCoordinator hold it.
             ocr.reset()
             if (::translator.isInitialized) {
@@ -443,7 +450,22 @@ class SerifuAccessibilityService : AccessibilityService() {
         loop = null
     }
 
+    internal enum class TrimAction { NONE, CLEAR_PAGES, RELEASE_MODELS }
+
     companion object {
+        /**
+         * TRIM_MEMORY_UI_HIDDEN is not memory pressure: it arrives every time the
+         * user leaves the companion app for their reader, which is exactly when
+         * the models and cached pages are about to be needed.
+         */
+        @Suppress("DEPRECATION")
+        internal fun trimActionFor(level: Int): TrimAction = when {
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> TrimAction.NONE
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> TrimAction.RELEASE_MODELS
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> TrimAction.CLEAR_PAGES
+            else -> TrimAction.NONE
+        }
+
         const val CHANNEL = "serifu_status"
         const val PERMISSION_NOTE = 21
 

@@ -61,7 +61,7 @@ class ScreenCapturer(
         if (!stillCurrent()) return CaptureOutcome.Superseded
         val shotStarted = clock()
         lastScreenshotRequestUptimeMs = shotStarted
-        val outcome = suspendCancellableCoroutine { cont ->
+        return suspendCancellableCoroutine { cont ->
             val callback = object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
                     val shotEnded = clock()
@@ -93,8 +93,12 @@ class ScreenCapturer(
                         frame?.recycle()
                         return
                     }
-                    if (frame == null) cont.resume(CaptureOutcome.Failed(ShotFailure.INTERNAL))
-                    else cont.resume(CaptureOutcome.Ready(frame))
+                    if (frame == null) {
+                        cont.resume(CaptureOutcome.Failed(ShotFailure.INTERNAL))
+                    } else {
+                        // Cancelled between here and the caller resuming: nobody else owns the frame.
+                        cont.resume(CaptureOutcome.Ready(frame)) { _, _, _ -> frame.recycle() }
+                    }
                 }
 
                 override fun onFailure(errorCode: Int) {
@@ -109,7 +113,6 @@ class ScreenCapturer(
                 if (cont.isActive) cont.resume(CaptureOutcome.Failed(ShotFailure.INTERNAL))
             }
         }
-        return withContext(Dispatchers.Main.immediate) { outcome }
     }
 
     private fun failureOf(code: Int): ShotFailure = when (code) {

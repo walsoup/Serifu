@@ -23,6 +23,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,10 @@ import java.io.File
 
 private const val BOOK_PAGE_CONTENT_TYPE = "book-page"
 private const val JOB_POLL_INTERVAL_MS = 1500L
+private const val SNACKBAR_MS = 4000L
+
+/** Only guards layout against degenerate images; webtoon strips are legitimately very tall. */
+private const val MIN_PAGE_RATIO = 0.02f
 
 @Composable
 fun BookReaderScreen(
@@ -106,7 +111,14 @@ private fun BookReaderContent(
     // mislabel which pages are showing their original.
     val showOriginal = remember { mutableStateMapOf<String, Boolean>() }
     var snackbarMessage by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(snackbarMessage) {
+        if (snackbarMessage != null) {
+            delay(SNACKBAR_MS)
+            snackbarMessage = null
+        }
+    }
     val exportDone = stringResource(R.string.book_export_done)
+    val exportFailed = stringResource(R.string.book_export_failed)
     val galleryDoneFmt = stringResource(R.string.book_gallery_done)
     val originalBadge = stringResource(R.string.book_reader_original_badge)
 
@@ -117,9 +129,7 @@ private fun BookReaderContent(
         if (uri == null || current == null) return@rememberLauncherForActivityResult
         scope.launch {
             val ok = withContext(Dispatchers.IO) { BookExporter.exportCbz(context, current, store, uri) }
-            if (ok) {
-                snackbarMessage = exportDone
-            }
+            snackbarMessage = if (ok) exportDone else exportFailed
         }
     }
 
@@ -158,7 +168,7 @@ private fun BookReaderContent(
                                 val count = withContext(Dispatchers.IO) {
                                     BookExporter.saveToGallery(context, loaded, store)
                                 }
-                                snackbarMessage = galleryDoneFmt.format(count)
+                                snackbarMessage = if (count > 0) galleryDoneFmt.format(count) else exportFailed
                             }
                         },
                         style = ActionStyle.Tonal,
@@ -176,7 +186,8 @@ private fun BookReaderContent(
                 LazyColumn(modifier = Modifier.weight(1f)) {
                     itemsIndexed(
                         items = loaded.pageNames,
-                        key = { _, name -> name },
+                        // Books imported before 1.0.0 can hold two pages with one name.
+                        key = { index, name -> "$index|$name" },
                         contentType = { _, _ -> BOOK_PAGE_CONTENT_TYPE },
                     ) { index, pageName ->
                         BookPageItem(
@@ -267,7 +278,7 @@ private fun BookPageItem(
     ) {
         val bmp = bitmap
         if (bmp != null && imageBitmap != null) {
-            val ratio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.2f, 3f)
+            val ratio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(MIN_PAGE_RATIO, 3f)
             Image(
                 bitmap = imageBitmap,
                 contentDescription = null,

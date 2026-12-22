@@ -102,7 +102,7 @@ object LanguageModelManager {
     private val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
-    internal var downloadTimeoutMs: Long = Tuning.MLKIT_DOWNLOAD_TIMEOUT_MS
+    internal var downloadTimeoutMs: Long = Tuning.MLKIT_PACK_DOWNLOAD_TIMEOUT_MS
 
     @Volatile
     internal var recoveryDelayMs: Long = RECOVERY_DELAY_MS
@@ -253,7 +253,7 @@ object LanguageModelManager {
         _inProgressCodes.value = emptySet()
         _errors.value = emptyMap()
         _downloadedCodes.value = emptySet()
-        downloadTimeoutMs = Tuning.MLKIT_DOWNLOAD_TIMEOUT_MS
+        downloadTimeoutMs = Tuning.MLKIT_PACK_DOWNLOAD_TIMEOUT_MS
         recoveryDelayMs = RECOVERY_DELAY_MS
         recoveriesScheduled = 0
         fetchPack = { code, conditions -> defaultFetch(code, conditions) }

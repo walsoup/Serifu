@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -75,6 +76,7 @@ import app.serifu.core.translate.ModelRoute
 import app.serifu.bergamot.BergamotNative
 import app.walsoup.serifu.ui.testpage.TestPageActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -769,7 +771,7 @@ private fun LanguagesContent(
                         )
                         Text(
                             text = stringResource(
-                                if (model.architecture == "tiny") {
+                                if (app.bergamotModels.isUnusedLite(model)) {
                                     R.string.lang_downloaded_bergamot_unused_meta
                                 } else {
                                     R.string.lang_downloaded_bergamot_meta
@@ -1183,7 +1185,7 @@ private fun LetteringContent(viewModel: HomeViewModel, onBack: () -> Unit) {
             value = settings.minFontSp.toFloat(),
             range = Tuning.MIN_FONT_SP_FLOOR.toFloat()..Tuning.MIN_FONT_SP_CEILING.toFloat(),
             steps = Tuning.MIN_FONT_SP_CEILING - Tuning.MIN_FONT_SP_FLOOR - 1,
-            onChange = { value -> viewModel.update { it.copy(minFontSp = value.toInt()) } },
+            onChange = { value -> viewModel.update { it.copy(minFontSp = value.roundToInt()) } },
         )
         SerifuSlider(
             label = stringResource(R.string.font_size_max),
@@ -1191,7 +1193,7 @@ private fun LetteringContent(viewModel: HomeViewModel, onBack: () -> Unit) {
             value = settings.maxFontSp.toFloat(),
             range = Tuning.MAX_FONT_SP_FLOOR.toFloat()..Tuning.MAX_FONT_SP_CEILING.toFloat(),
             steps = Tuning.MAX_FONT_SP_CEILING - Tuning.MAX_FONT_SP_FLOOR - 1,
-            onChange = { value -> viewModel.update { it.copy(maxFontSp = value.toInt()) } },
+            onChange = { value -> viewModel.update { it.copy(maxFontSp = value.roundToInt()) } },
         )
 
         SectionTitle(stringResource(R.string.sfx_label))
@@ -1239,7 +1241,7 @@ private fun BehaviourContent(viewModel: HomeViewModel, onBack: () -> Unit) {
             value = settings.settleDelayMs.toFloat(),
             range = Tuning.SETTLE_DELAY_MIN_MS.toFloat()..Tuning.SETTLE_DELAY_MAX_MS.toFloat(),
             steps = (Tuning.SETTLE_DELAY_MAX_MS - Tuning.SETTLE_DELAY_MIN_MS) / Tuning.SETTLE_DELAY_STEP_MS - 1,
-            onChange = { value -> viewModel.update { it.copy(settleDelayMs = Tuning.snapSettleDelay(value.toInt())) } },
+            onChange = { value -> viewModel.update { it.copy(settleDelayMs = Tuning.snapSettleDelay(value.roundToInt())) } },
             subtitle = stringResource(R.string.pass_settle_subtitle),
         )
         SliderEndpoints(
@@ -1286,7 +1288,7 @@ private fun BehaviourContent(viewModel: HomeViewModel, onBack: () -> Unit) {
             Box(Modifier.weight(1f)) {
                 SerifuSlider(
                     label = stringResource(R.string.pill_opacity),
-                    valueText = stringResource(R.string.pass_pct_value, (settings.pillIdleAlpha * 100).toInt()),
+                    valueText = stringResource(R.string.pass_pct_value, (settings.pillIdleAlpha * 100).roundToInt()),
                     value = settings.pillIdleAlpha,
                     range = Tuning.PILL_IDLE_ALPHA_MIN..Tuning.PILL_IDLE_ALPHA_MAX,
                     steps = 6,
@@ -1296,8 +1298,8 @@ private fun BehaviourContent(viewModel: HomeViewModel, onBack: () -> Unit) {
             PillSwatch(alpha = settings.pillIdleAlpha)
         }
         SliderEndpoints(
-            start = stringResource(R.string.pass_pct_value, (Tuning.PILL_IDLE_ALPHA_MIN * 100).toInt()),
-            end = stringResource(R.string.pass_pct_value, (Tuning.PILL_IDLE_ALPHA_MAX * 100).toInt()),
+            start = stringResource(R.string.pass_pct_value, (Tuning.PILL_IDLE_ALPHA_MIN * 100).roundToInt()),
+            end = stringResource(R.string.pass_pct_value, (Tuning.PILL_IDLE_ALPHA_MAX * 100).roundToInt()),
         )
         SwitchLine(
             label = stringResource(R.string.haptics),
@@ -1517,6 +1519,18 @@ private fun EngineContent(
                 delay(300)
                 if (localEndpoint != settings.aiEndpoint) {
                     viewModel.update { it.copy(aiEndpoint = localEndpoint) }
+                }
+            }
+
+            // Leaving inside the debounce window must not drop the last edit.
+            DisposableEffect(Unit) {
+                onDispose {
+                    val key = localKey
+                    val model = localModel
+                    val endpoint = localEndpoint
+                    if (key != settings.aiApiKey || model != settings.aiModel || endpoint != settings.aiEndpoint) {
+                        viewModel.update { it.copy(aiApiKey = key, aiModel = model, aiEndpoint = endpoint) }
+                    }
                 }
             }
 

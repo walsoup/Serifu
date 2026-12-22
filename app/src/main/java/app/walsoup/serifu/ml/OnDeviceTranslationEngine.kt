@@ -74,7 +74,7 @@ class OnDeviceTranslationEngine(
 
     suspend fun prewarm(source: SourceLanguage, target: String) {
         if (quality() == QualityMode.BEST_ONLY) return
-        if (preferred() == OnDeviceEngine.BERGAMOT && canUseBergamot(source, target)) {
+        if (canUseBergamot(source, target)) {
             bergamot.prewarm(source, target)
         }
     }

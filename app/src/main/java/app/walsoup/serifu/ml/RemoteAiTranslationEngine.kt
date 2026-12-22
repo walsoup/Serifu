@@ -17,7 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -37,13 +39,17 @@ class RemoteAiTranslationEngine(
 
     override val id: EngineId = EngineId.AI_REMOTE
 
+    /** What this model last accepted, so a refused parameter costs one failed request, not one per page. */
+    @Volatile
+    private var accepted: Pair<String, CallOptions>? = null
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
     }
 
-    fun isConfigured(settings: Settings = settingsProvider()): Boolean =
-        settings.aiApiKey.isNotBlank() || settings.aiEndpoint.isNotBlank()
+    /** The same rule the settings screens show, so the UI and the engine cannot disagree. */
+    fun isConfigured(settings: Settings = settingsProvider()): Boolean = settings.apiConfigured
 
     /**
      * Non-secret identity of the remote configuration, mixed into cache keys so a
@@ -120,40 +126,28 @@ class RemoteAiTranslationEngine(
             PageTranslationResult(id, translated)
         }
 
-    private fun callApiWithFallback(settings: Settings, system: String, user: String): String {
-        val initialEffort = when (settings.reasoningEffort) {
-            ReasoningEffort.AUTO -> null
-            ReasoningEffort.NONE -> "none"
-            ReasoningEffort.LOW -> "low"
-            ReasoningEffort.MEDIUM -> "medium"
-            ReasoningEffort.HIGH -> "high"
-        }
-
-        try {
-            return callApi(settings, system, user, initialEffort)
-        } catch (e: ApiException) {
-            if (e.isReasoningEffortError) {
-                if (initialEffort == "none") {
-                    Log.i(TAG, "Model rejected 'none' reasoning_effort; retrying with 'low'")
-                    try {
-                        return callApi(settings, system, user, "low")
-                    } catch (e2: ApiException) {
-                        if (e2.isReasoningEffortError) {
-                            Log.i(TAG, "Model rejected reasoning_effort; retrying without reasoning_effort")
-                            return callApi(settings, system, user, null)
-                        }
-                        throw e2
-                    }
-                } else if (initialEffort != null) {
-                    Log.i(TAG, "Model rejected reasoning_effort '$initialEffort'; retrying without reasoning_effort")
-                    return callApi(settings, system, user, null)
-                }
+    private suspend fun callApiWithFallback(settings: Settings, system: String, user: String): String {
+        val configTag = cacheConfigTag(settings)
+        var options = accepted?.takeIf { it.first == configTag }?.second ?: CallOptions(
+            effort = when (settings.reasoningEffort) {
+                ReasoningEffort.AUTO -> null
+                ReasoningEffort.NONE -> "none"
+                ReasoningEffort.LOW -> "low"
+                ReasoningEffort.MEDIUM -> "medium"
+                ReasoningEffort.HIGH -> "high"
+            },
+        )
+        while (true) {
+            try {
+                return callApi(settings, system, user, options).also { accepted = configTag to options }
+            } catch (e: ApiException) {
+                options = options.withoutRejected(e.statusCode, e.errorBody) ?: throw e
+                Log.i(TAG, "Model rejected an optional parameter; retrying with $options")
             }
-            throw e
         }
     }
 
-    private fun callApi(settings: Settings, system: String, user: String, effort: String? = null): String {
+    private suspend fun callApi(settings: Settings, system: String, user: String, options: CallOptions): String {
         val apiKey = settings.aiApiKey.trim()
         val model = settings.aiModel.trim().ifEmpty { "gpt-4o-mini" }
         val rawEndpoint = settings.aiEndpoint.trim()
@@ -162,9 +156,9 @@ class RemoteAiTranslationEngine(
         Log.i(
             TAG,
             if (isGemini) {
-                "Calling Gemini (model comes from the endpoint URL), effort=$effort"
+                "Calling Gemini (model comes from the endpoint URL), $options"
             } else {
-                "Calling AI: model=$model, effort=$effort"
+                "Calling AI: model=$model, $options"
             },
         )
 
@@ -187,11 +181,11 @@ class RemoteAiTranslationEngine(
                     )
                 }
                 putJsonObject("generationConfig") {
-                    put("temperature", 0.2)
-                    put("responseMimeType", "application/json")
-                    if (effort != null) {
+                    if (options.temperature) put("temperature", 0.2)
+                    if (options.jsonMode) put("responseMimeType", "application/json")
+                    if (options.effort != null) {
                         putJsonObject("thinkingConfig") {
-                            val budget = when (effort) {
+                            val budget = when (options.effort) {
                                 "none" -> 0
                                 "low" -> 1024
                                 "medium" -> 4096
@@ -221,12 +215,14 @@ class RemoteAiTranslationEngine(
                         },
                     )
                 }
-                put("temperature", 0.2)
-                putJsonObject("response_format") {
-                    put("type", "json_object")
+                if (options.temperature) put("temperature", 0.2)
+                if (options.jsonMode) {
+                    putJsonObject("response_format") {
+                        put("type", "json_object")
+                    }
                 }
-                if (effort != null) {
-                    put("reasoning_effort", effort)
+                if (options.effort != null) {
+                    put("reasoning_effort", options.effort)
                 }
             }.toString()
         }
@@ -247,7 +243,7 @@ class RemoteAiTranslationEngine(
             }
         }
 
-        try {
+        return connection.useCancellable {
             connection.outputStream.use { os ->
                 os.write(requestBody.toByteArray(Charsets.UTF_8))
                 os.flush()
@@ -262,9 +258,7 @@ class RemoteAiTranslationEngine(
             }
 
             val responseBody = connection.inputStream.bufferedReader().use { it.readText() }
-            return extractTextContent(responseBody, isGemini)
-        } finally {
-            connection.disconnect()
+            extractTextContent(responseBody, isGemini)
         }
     }
 
@@ -279,8 +273,13 @@ class RemoteAiTranslationEngine(
                 ?: throw RuntimeException("Missing content in candidate")
             val parts = content["parts"]?.jsonArray
                 ?: throw RuntimeException("Missing parts in content")
-            parts.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.content
-                ?: throw RuntimeException("Missing text in part")
+            // Thinking models put their reasoning in separate parts, and a long
+            // answer can be split across several.
+            parts.map { it.jsonObject }
+                .filter { it["thought"]?.jsonPrimitive?.booleanOrNull != true }
+                .mapNotNull { it["text"]?.jsonPrimitive?.contentOrNull }
+                .joinToString("")
+                .ifEmpty { throw RuntimeException("Missing text in part") }
         } else {
             val choices = root["choices"]?.jsonArray
                 ?: throw RuntimeException("No choices in OpenAI response")
@@ -288,7 +287,7 @@ class RemoteAiTranslationEngine(
                 ?: throw RuntimeException("Empty choices in response")
             val message = firstChoice["message"]?.jsonObject
                 ?: throw RuntimeException("Missing message in choice")
-            message["content"]?.jsonPrimitive?.content
+            message["content"]?.jsonPrimitive?.contentOrNull
                 ?: throw RuntimeException("Missing content in message")
         }
     }
@@ -319,12 +318,29 @@ internal fun redactedErrorBody(body: String): String =
     if (app.walsoup.serifu.BuildConfig.DEBUG) body else body.take(200)
 
 private class ApiException(val statusCode: Int, val errorBody: String) :
-    RuntimeException("AI API error ($statusCode): ${redactedErrorBody(errorBody)}") {
-    val isReasoningEffortError: Boolean
-        get() = statusCode == 400 && (
-            errorBody.contains("reasoning_effort", ignoreCase = true) ||
-            errorBody.contains("reasoning effort", ignoreCase = true) ||
-            errorBody.contains("thinking_budget", ignoreCase = true) ||
-            errorBody.contains("thinkingConfig", ignoreCase = true)
-        )
+    RuntimeException("AI API error ($statusCode): ${redactedErrorBody(errorBody)}")
+
+/** Request parameters that improve the answer but that some models refuse outright. */
+internal data class CallOptions(
+    val effort: String? = null,
+    val temperature: Boolean = true,
+    val jsonMode: Boolean = true,
+) {
+    /**
+     * These options minus the one the server complained about, or null when the
+     * error is about something else. Every step removes something, so a retry
+     * loop over this always ends.
+     */
+    fun withoutRejected(statusCode: Int, errorBody: String): CallOptions? {
+        if (statusCode != 400 && statusCode != 422) return null
+        fun mentions(vararg names: String) = names.any { errorBody.contains(it, ignoreCase = true) }
+        return when {
+            effort != null && mentions("reasoning_effort", "reasoning effort", "thinking_budget", "thinkingBudget", "thinkingConfig") ->
+                copy(effort = if (effort == "none") "low" else null)
+            temperature && mentions("temperature") -> copy(temperature = false)
+            jsonMode && mentions("response_format", "json_object", "responseMimeType", "response_mime_type") ->
+                copy(jsonMode = false)
+            else -> null
+        }
+    }
 }

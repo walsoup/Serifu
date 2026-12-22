@@ -45,6 +45,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -431,7 +433,10 @@ class TranslationCoordinator(
             is Effect.Process -> {
                 val generation = effect.generation
                 val frameId = effect.frameId
-                workJob = scope.launch(Dispatchers.Default) { runProcess(generation, frameId) }
+                val job = scope.launch(Dispatchers.Default) { runProcess(generation, frameId) }
+                // Cancelled before it started: the frame is still parked and holds a full-screen bitmap.
+                job.invokeOnCompletion { takeFrame(frameId)?.recycle() }
+                workJob = job
             }
             is Effect.RecycleFrame -> takeFrame(effect.frameId)?.recycle()
             is Effect.ShowPage -> show(effect.pageId)
@@ -600,9 +605,10 @@ class TranslationCoordinator(
                 }
                 val ocrStarted = clock()
                 val lines = try {
-                    ocr.recognize(frame.bitmap, settings.sourceLanguage)
+                    ocr.recognizeWithRescue(frame.bitmap, settings.sourceLanguage)
                 } catch (cancelled: CancellationException) {
-                    throw cancelled
+                    abandonUnlessCancelled(generation, cancelled)
+                    return
                 } catch (t: Throwable) {
                     if (isMlKitUnavailable(t)) {
                         Log.w(TAG, "OCR model unavailable (downloading)", t)
@@ -660,7 +666,8 @@ class TranslationCoordinator(
                         safeBounds = safeBounds,
                     )
                 } catch (cancelled: CancellationException) {
-                    throw cancelled
+                    abandonUnlessCancelled(generation, cancelled)
+                    return
                 } catch (missing: TranslationUnavailable) {
                     Log.w(TAG, "TranslationUnavailable: ${missing.languageName} (${missing.reason})")
                     if (generation == state.generation) {
@@ -753,6 +760,17 @@ class TranslationCoordinator(
             pipelineStageRes = null
             frame.recycle()
         }
+    }
+
+    /**
+     * An ML Kit client closed mid-task reports a cancelled task, which looks
+     * exactly like this coroutine being cancelled. Treating it as such would
+     * leave the page in Processing forever, so end the page when we are still active.
+     */
+    private suspend fun abandonUnlessCancelled(generation: Long, cancelled: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        Log.w(TAG, "An engine was closed mid-page", cancelled)
+        send(Event.CaptureFailed(generation, CaptureFailure.OTHER))
     }
 
     private fun show(pageId: Long) {

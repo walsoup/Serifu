@@ -3,7 +3,9 @@ package app.walsoup.serifu.settings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import app.serifu.core.model.SourceLanguage
 import kotlinx.coroutines.CoroutineScope
@@ -12,7 +14,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
-private val Context.serifuSettingsDataStore by preferencesDataStore(name = "serifu_settings")
+/** A file cut short by a dying phone would otherwise crash every launch until app data is cleared. */
+private val Context.serifuSettingsDataStore by preferencesDataStore(
+    name = "serifu_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 object KnownReaders {
     private val catalog = listOf(

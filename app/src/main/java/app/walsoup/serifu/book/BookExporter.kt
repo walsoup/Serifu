@@ -6,7 +6,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import java.io.File
+import java.io.IOException
+import java.util.Locale
 
 /**
  * Exports translated book pages to a CBZ archive or to the device gallery.
@@ -23,11 +26,15 @@ object BookExporter {
             File(outDir, name).takeIf { it.exists() }
         }
         if (files.isEmpty()) return false
-        context.contentResolver.openOutputStream(destUri)?.use { output ->
-            CbzCodec.writeCbz(files, output)
-            return true
+        return try {
+            // "wt": a plain "w" leaves the tail of a longer file when overwriting one.
+            val output = context.contentResolver.openOutputStream(destUri, "wt") ?: return false
+            output.use { CbzCodec.writeCbz(files, it) }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "CBZ export failed", e)
+            false
         }
-        return false
     }
 
     fun saveToGallery(
@@ -42,13 +49,14 @@ object BookExporter {
         job.pageNames.forEachIndexed { index, name ->
             val file = File(outDir, name)
             if (!file.exists()) return@forEachIndexed
-            val mime = when (file.extension.lowercase()) {
+            val ext = CbzCodec.exportExtension(file)
+            val mime = when (ext) {
                 "png" -> "image/png"
                 "webp" -> "image/webp"
                 else -> "image/jpeg"
             }
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "%04d_%s".format(index + 1, name))
+                put(MediaStore.Images.Media.DISPLAY_NAME, "%s_%04d.%s".format(Locale.ROOT, folder, index + 1, ext))
                 put(MediaStore.Images.Media.MIME_TYPE, mime)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     put(
@@ -58,12 +66,15 @@ object BookExporter {
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
             }
-            val itemUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                ?: return@forEachIndexed
+            val itemUri = try {
+                resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            } catch (e: Exception) {
+                Log.w(TAG, "Gallery insert failed", e)
+                null
+            } ?: return@forEachIndexed
             try {
-                resolver.openOutputStream(itemUri)?.use { out ->
-                    file.inputStream().use { it.copyTo(out) }
-                }
+                val out = resolver.openOutputStream(itemUri) ?: throw IOException("No stream for $itemUri")
+                out.use { file.inputStream().use { input -> input.copyTo(it) } }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     values.clear()
                     values.put(MediaStore.Images.Media.IS_PENDING, 0)
@@ -76,6 +87,8 @@ object BookExporter {
         }
         return saved
     }
+
+    private const val TAG = "BookExporter"
 
     private fun sanitizeFolderName(title: String): String =
         title.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "Book" }

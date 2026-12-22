@@ -412,4 +412,14 @@ class BergamotCatalogTest {
         }
         """.trimIndent()
     }
+
+    @Test
+    fun catalogLanguageIsIdempotent() {
+        for (tag in listOf("zh", "zh-Hans", "zh-Hant", "no", "ja", "EN")) {
+            val once = BergamotCatalog.catalogLanguage(tag)
+            assertEquals(once, BergamotCatalog.catalogLanguage(once))
+        }
+        assertEquals("zh-Hans", BergamotCatalog.catalogLanguage("zh-Hans"))
+        assertEquals("zh-Hant", BergamotCatalog.catalogLanguage("zh-Hant"))
+    }
 }

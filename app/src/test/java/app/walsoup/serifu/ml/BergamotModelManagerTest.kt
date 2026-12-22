@@ -13,6 +13,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -335,5 +336,66 @@ class BergamotModelManagerTest {
            "attachment":{"hash":"c1","size":5,"filename":"v.zst","location":"main/v.zst","mimetype":"application/zstd"}}
         ]}
         """
+    }
+
+    @Test
+    fun tinyOnlyPairRunsWhenFullIsRequested() = runBlocking {
+        // Mozilla ships en-id only as tiny. It used to download and then never run.
+        installPair("en-id", "tiny")
+        val manager = BergamotModelManager(RuntimeEnvironment.getApplication())
+        val route = manager.localRoute("en", "id", ModelVariant.FULL)
+        assertNotNull(route)
+        assertEquals("tiny", (route as ModelRoute.Direct).model.architecture)
+        assertFalse(manager.isUnusedLite(manager.installed.value.single()))
+    }
+
+    @Test
+    fun liteLeftoverIsSkippedWhenTheCatalogHasAFullModel() = runBlocking {
+        installPair("ja-en", "tiny")
+        val manager = BergamotModelManager(
+            RuntimeEnvironment.getApplication(),
+            fetchCatalogBody = { catalogJson("ja", "en", listOf("tiny", "base-memory")) },
+        )
+        manager.catalog()
+        assertNull(manager.localRoute("ja", "en", ModelVariant.FULL))
+        assertTrue(manager.isUnusedLite(manager.installed.value.single()))
+    }
+
+    @Test
+    fun chineseModelFolderKeepsItsCatalogName() {
+        val manager = BergamotModelManager(RuntimeEnvironment.getApplication())
+        // The catalog says zh-Hans, the reader's setting says zh. Both must meet in one folder.
+        assertEquals("zh-Hans-en", manager.modelDir("zh-Hans", "en", "base").parentFile!!.name)
+        assertEquals("zh-Hans-en", manager.modelDir("zh", "en", "base").parentFile!!.name)
+        assertEquals(manager.storageKey("zh", "en", "base"), manager.storageKey("zh-Hans", "en", "base"))
+    }
+
+    @Test
+    fun chineseModelsFromOlderBuildsAreRenamedNotLost() {
+        installPair("zh-hans-en", "base")
+        val context = RuntimeEnvironment.getApplication()
+        val manager = BergamotModelManager(context)
+        assertEquals(listOf("zh-Hans-en"), File(context.filesDir, "bergamot").list()!!.toList())
+        assertEquals("zh-Hans", manager.installed.value.single().from)
+        assertNotNull(manager.localRoute("zh", "en", ModelVariant.FULL))
+    }
+
+    private fun installPair(folder: String, architecture: String) {
+        val dir = File(RuntimeEnvironment.getApplication().filesDir, "bergamot/$folder/$architecture")
+        dir.mkdirs()
+        File(dir, "model.test.bin").writeText("m")
+        File(dir, "lex.test.bin").writeText("l")
+        File(dir, "vocab.test.spm").writeText("v")
+    }
+
+    private fun catalogJson(from: String, to: String, architectures: List<String>): String {
+        val records = architectures.flatMap { arch ->
+            listOf("model", "lex", "vocab").map { type ->
+                """{"name":"$type.$from$to.bin","version":"1.0","fileType":"$type","architecture":"$arch",""" +
+                    """"sourceLanguage":"$from","targetLanguage":"$to","decompressedHash":"00","decompressedSize":1,""" +
+                    """"attachment":{"hash":"00","size":1,"filename":"f","location":"l/$arch/$type","mimetype":"x"}}"""
+            }
+        }
+        return """{"data":[${records.joinToString(",")}]}"""
     }
 }

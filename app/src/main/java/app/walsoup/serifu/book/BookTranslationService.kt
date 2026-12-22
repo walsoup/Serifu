@@ -9,11 +9,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
-import app.serifu.core.image.LumaImage
 import app.serifu.core.image.LumaMath
 import app.serifu.core.model.ModelVariant
 import app.serifu.core.model.OnDeviceEngine
@@ -29,6 +28,7 @@ import app.walsoup.serifu.ml.MlKitTranslationEngine
 import app.walsoup.serifu.ml.OcrEngine
 import app.walsoup.serifu.ml.OnDeviceTranslationEngine
 import app.walsoup.serifu.ml.RemoteAiTranslationEngine
+import app.walsoup.serifu.ml.TranslationUnavailable
 import app.walsoup.serifu.overlay.LetteringRenderer
 import app.walsoup.serifu.overlay.RenderPagePainter
 import app.walsoup.serifu.ml.NetworkStatus
@@ -37,50 +37,94 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
+import java.io.IOException
 
 class BookTranslationService : Service() {
     private val serviceJob = SupervisorJob()
     private val scope = CoroutineScope(serviceJob + Dispatchers.IO)
     private var activeTask: Job? = null
-    private val cancelRequested = AtomicBoolean(false)
+
+    /** Newest start command; stopping with it is a no-op if another start is already queued. */
+    private var lastStartId = 0
+
+    /** Identifies the newest job, so a replaced one cannot stop the service under its successor. */
+    private var currentRun = 0
+    private var destroyed = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_CANCEL -> {
-                cancelRequested.set(true)
-                activeTask?.cancel()
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_START -> {
-                val jobId = intent.getStringExtra(EXTRA_JOB_ID)
-                if (jobId.isNullOrBlank()) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                ensureChannel()
-                cancelRequested.set(false)
-                startForeground(NOTIFICATION_ID, buildNotification("Preparing…", 0, 0))
-                activeTask?.cancel()
-                activeTask = scope.launch {
-                    runJob(jobId)
-                }
+        lastStartId = startId
+        val jobId = intent?.getStringExtra(EXTRA_JOB_ID)
+        if (intent?.action == ACTION_START && !jobId.isNullOrBlank()) {
+            startJob(jobId)
+        } else {
+            val task = activeTask
+            if (task?.isActive == true) {
+                if (intent?.action == ACTION_CANCEL) task.cancel()
+            } else {
+                stopSelf(startId)
             }
         }
         return START_NOT_STICKY
     }
 
+    private fun startJob(jobId: String) {
+        ensureChannel()
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.book_notif_preparing), 0, 0))
+        } catch (refused: IllegalStateException) {
+            // Android 12+ refuses background starts and Android 15+ caps dataSync time per
+            // day. The book stays in the library with its Resume button.
+            Log.w(TAG, "Foreground start refused", refused)
+            if (activeTask?.isActive != true) stopSelf(lastStartId)
+            return
+        }
+        val previous = activeTask
+        val run = ++currentRun
+        _runningJobId.value = jobId
+        activeTask = scope.launch {
+            try {
+                previous?.cancelAndJoin()
+                runJob(jobId)
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) { finishRun(run) }
+            }
+        }
+    }
+
+    private fun finishRun(run: Int) {
+        if (destroyed || run != currentRun) return
+        _runningJobId.value = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(lastStartId)
+    }
+
+    /** Android 15+ ends dataSync services after their daily budget; not stopping here is a crash. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground time budget spent; pausing the book")
+        activeTask?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onDestroy() {
+        destroyed = true
         serviceJob.cancel()
         _runningJobId.value = null
         super.onDestroy()
@@ -88,21 +132,24 @@ class BookTranslationService : Service() {
 
     private suspend fun runJob(jobId: String) {
         val store = BookJobStore(File(filesDir, "books"))
-        var job: BookJob = store.load(jobId) ?: run {
-            stopSelf()
-            return
-        }
-        _runningJobId.value = jobId
+        var job: BookJob = store.load(jobId) ?: return
         job = job.copy(status = BookJobStatus.RUNNING, errorMessage = null, updatedAtMs = System.currentTimeMillis())
-        store.save(job)
+        store.update(job)
         notifyProgress(job)
 
         val app = applicationContext as SerifuApp
-        val settings = app.settingsRepository.settings.value ?: Settings()
+        val saved = app.settingsRepository.settings.filterNotNull().first()
+        // A book page is baked once, so there is nothing to upgrade progressively: ask the
+        // AI first and let the pipeline fall back on-device when it fails. FAST never does.
+        val settings = if (saved.quality == QualityMode.BEST_PROGRESSIVE) {
+            saved.copy(quality = QualityMode.BEST_ONLY)
+        } else {
+            saved
+        }
         val ocr = OcrEngine()
         val bergamotModels = app.bergamotModels
         val mlKit = MlKitTranslationEngine(
-            wifiOnly = { app.settingsRepository.settings.value?.wifiOnlyDownloads == true },
+            wifiOnly = { app.settingsRepository.settings.value?.wifiOnlyDownloads != false },
             isOnUnmeteredNetwork = { NetworkStatus.isUnmetered(applicationContext) },
         )
         val bergamot = BergamotTranslationEngine(
@@ -127,7 +174,7 @@ class BookTranslationService : Service() {
 
         try {
             for (index in job.pageNames.indices) {
-                if (cancelRequested.get()) throw CancellationException("Cancelled by user")
+                currentCoroutineContext().ensureActive()
                 if (index in job.completedPages) continue
 
                 val pageName = job.pageNames[index]
@@ -147,27 +194,42 @@ class BookTranslationService : Service() {
                     completedPages = job.completedPages + index,
                     updatedAtMs = System.currentTimeMillis(),
                 )
-                store.save(job)
+                if (!store.update(job)) break
                 notifyProgress(job)
             }
-            job = job.copy(status = BookJobStatus.COMPLETED, updatedAtMs = System.currentTimeMillis())
-            store.save(job)
-        } catch (_: CancellationException) {
-            job = job.copy(status = BookJobStatus.CANCELLED, updatedAtMs = System.currentTimeMillis())
-            store.save(job)
+            store.update(job.copy(status = BookJobStatus.COMPLETED, updatedAtMs = System.currentTimeMillis()))
+        } catch (cancelled: CancellationException) {
+            // A timeout is also a CancellationException, but nobody asked to stop.
+            if (currentCoroutineContext().isActive) {
+                fail(store, job, cancelled)
+            } else {
+                store.update(job.copy(status = BookJobStatus.CANCELLED, updatedAtMs = System.currentTimeMillis()))
+                throw cancelled
+            }
         } catch (t: Throwable) {
-            job = job.copy(
-                status = BookJobStatus.FAILED,
-                errorMessage = t.message ?: "Translation failed",
-                updatedAtMs = System.currentTimeMillis(),
-            )
-            store.save(job)
+            fail(store, job, t)
         } finally {
-            ocr.reset()
-            _runningJobId.value = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            ocr.close()
+            translator.close()
+            // Deleted while a page was being written: drop whatever that write left behind.
+            if (!store.jobFile(jobId).exists()) store.delete(jobId)
         }
+    }
+
+    private fun fail(store: BookJobStore, job: BookJob, cause: Throwable) {
+        Log.e(TAG, "Book translation failed", cause)
+        val message = if (cause is TranslationUnavailable) {
+            getString(R.string.book_error_model, cause.languageName)
+        } else {
+            getString(R.string.book_error_generic)
+        }
+        store.update(
+            job.copy(
+                status = BookJobStatus.FAILED,
+                errorMessage = message,
+                updatedAtMs = System.currentTimeMillis(),
+            ),
+        )
     }
 
     private suspend fun translateSinglePage(
@@ -178,15 +240,20 @@ class BookTranslationService : Service() {
         painter: RenderPagePainter,
         settings: Settings,
     ) {
-        val bitmap = BookIngestor.decodeSampledBitmap(inFile) ?: return
+        val bitmap = BookIngestor.decodeSampledBitmap(inFile)
+        if (bitmap == null) {
+            // Unreadable here, but keep the page so the book and its exports stay complete.
+            inFile.copyTo(outFile, overwrite = true)
+            return
+        }
         try {
-            val lines = if (bitmap.height > bitmap.width * StripSlicer.DEFAULT_MAX_ASPECT_RATIO) {
+            val lines = if (StripSlicer.isStrip(bitmap.width, bitmap.height)) {
                 val slices = StripSlicer.computeSlices(bitmap.width, bitmap.height)
                 val sliceResults = mutableListOf<Pair<StripSlice, List<app.serifu.core.vision.OcrLine>>>()
                 for (slice in slices) {
                     val sub = Bitmap.createBitmap(bitmap, 0, slice.yOffset, bitmap.width, slice.height)
                     try {
-                        val recognized = ocr.recognize(sub, settings.sourceLanguage)
+                        val recognized = ocr.recognizeWithRescue(sub, settings.sourceLanguage)
                         sliceResults.add(slice to recognized)
                     } finally {
                         sub.recycle()
@@ -194,7 +261,7 @@ class BookTranslationService : Service() {
                 }
                 StripSlicer.stitchOcrLines(sliceResults)
             } else {
-                ocr.recognize(bitmap, settings.sourceLanguage)
+                ocr.recognizeWithRescue(bitmap, settings.sourceLanguage)
             }
 
             if (lines.isNotEmpty()) {
@@ -211,21 +278,7 @@ class BookTranslationService : Service() {
                     now = { SystemClock.uptimeMillis() },
                     densityOverride = bookDensity,
                 )
-                val page = if (pipeline.hasAiConfigured(settings) && lettering.request != null && lettering.outcome != null) {
-                    pipeline.translateWithAi(
-                        request = lettering.request,
-                        clusters = lettering.clusters,
-                        frameW = bitmap.width,
-                        frameH = bitmap.height,
-                        rotation = 0,
-                        retiled = lettering.retiled,
-                        outcome = lettering.outcome,
-                        settings = settings,
-                        densityOverride = bookDensity,
-                    ) ?: lettering.page
-                } else {
-                    lettering.page
-                }
+                val page = lettering.page
                 if (page != null) {
                     val canvas = Canvas(bitmap)
                     painter.draw(canvas, page, bookDensity)
@@ -234,17 +287,11 @@ class BookTranslationService : Service() {
 
             val format = when (outFile.extension.lowercase()) {
                 "png" -> Bitmap.CompressFormat.PNG
-                "webp" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    Bitmap.CompressFormat.WEBP_LOSSY
-                } else {
-                    @Suppress("DEPRECATION")
-                    Bitmap.CompressFormat.WEBP
-                }
+                "webp" -> Bitmap.CompressFormat.WEBP_LOSSY
                 else -> Bitmap.CompressFormat.JPEG
             }
-            outFile.outputStream().use { out ->
-                bitmap.compress(format, 92, out)
-            }
+            val written = outFile.outputStream().use { out -> bitmap.compress(format, 92, out) }
+            if (!written) throw IOException("Could not write ${outFile.name}")
         } finally {
             if (!bitmap.isRecycled) bitmap.recycle()
         }
@@ -296,7 +343,7 @@ class BookTranslationService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_serifu)
             .setContentTitle(getString(R.string.book_notif_title))
             .setContentText(text)
             .setProgress(total.coerceAtLeast(1), done, total <= 0)
@@ -306,40 +353,47 @@ class BookTranslationService : Service() {
     }
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.book_notif_channel_name),
                 NotificationManager.IMPORTANCE_LOW,
-            )
-            nm.createNotificationChannel(channel)
-        }
+            ),
+        )
     }
 
     companion object {
         const val ACTION_START = "app.walsoup.serifu.book.START"
         const val ACTION_CANCEL = "app.walsoup.serifu.book.CANCEL"
         const val EXTRA_JOB_ID = "job_id"
+        private const val TAG = "BookTranslation"
         private const val CHANNEL_ID = "book_translation"
         private const val NOTIFICATION_ID = 4201
 
         private val _runningJobId = MutableStateFlow<String?>(null)
         val runningJobId: StateFlow<String?> = _runningJobId.asStateFlow()
 
-        fun start(context: Context, jobId: String) {
+        /**
+         * Returns false when Android refuses the start, which happens if a long import
+         * finishes after the user has left the app. The book can be resumed later.
+         */
+        fun start(context: Context, jobId: String): Boolean {
             val intent = Intent(context, BookTranslationService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_JOB_ID, jobId)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return try {
                 context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+                true
+            } catch (refused: IllegalStateException) {
+                Log.w(TAG, "Start refused", refused)
+                false
             }
         }
 
         fun cancel(context: Context) {
+            if (_runningJobId.value == null) return
             val intent = Intent(context, BookTranslationService::class.java).apply {
                 action = ACTION_CANCEL
             }

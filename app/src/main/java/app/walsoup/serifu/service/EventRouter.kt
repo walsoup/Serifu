@@ -32,6 +32,9 @@ class EventRouter {
             }
         }
         if (pkg == SYSTEM_UI || (imePackage != null && pkg == imePackage)) {
+            // Only a new window covers the page. The clock ticking in the status
+            // bar is a content change and must not park AUTO until the next scroll.
+            if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return state
             return state.copy(obscured = true)
         }
         val isReaderPkg = pkg in readers

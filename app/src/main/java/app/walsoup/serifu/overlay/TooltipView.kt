@@ -69,19 +69,19 @@ class TooltipView(context: Context) : View(context) {
         canvas.restore()
     }
 
-    fun measuredWidthPx(): Int = if (measuredWidth > 0) measuredWidth else {
-        measure(
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
-        )
-        measuredWidth
+    fun measuredWidthPx(): Int {
+        measureForMessage()
+        return measuredWidth
     }
 
-    fun measuredHeightPx(): Int = if (measuredHeight > 0) measuredHeight else {
-        measure(
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
-        )
-        measuredHeight
+    fun measuredHeightPx(): Int {
+        measureForMessage()
+        return measuredHeight
     }
+
+    /** Always measured again: the view is reused, and the last message may have been shorter. */
+    private fun measureForMessage() = measure(
+        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+    )
 }

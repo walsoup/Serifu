@@ -33,13 +33,18 @@ android {
     // M3 Expressive (material3 1.6.0-alpha02 + compose 1.14.0-alpha02) declares
     // minCompileSdk 37 / minCompileMinorSdk 2 in its AAR metadata; the minor SDK must be 2.
     compileSdkMinor = 2
+    if (!screenshotSkipNative) {
+        // Same NDK as :bergamot. Without it AGP finds no strip tool here and ships
+        // libbergamot_jni.so with 150 MB of debug symbols.
+        ndkVersion = "28.0.13004108"
+    }
 
     defaultConfig {
         applicationId = "app.walsoup.serifu"
         minSdk = 30
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.0.0-beta.2"
+        versionCode = 12
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

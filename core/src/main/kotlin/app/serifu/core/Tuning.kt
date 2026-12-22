@@ -56,6 +56,22 @@ object Tuning {
     const val SHIFT_PREVIEW_ONSCREEN_FRACTION = 0.85f
 
     const val OCR_LONG_SIDE_MAX_PX = 2400
+    /** Frames at least this long get a half-scale rescue OCR pass (below). */
+    const val OCR_RESCUE_MIN_LONG_SIDE_PX = 1000
+    const val OCR_RESCUE_SCALE = 0.5f
+    /** Rescue lines must look like missed giants: char size at least this multiple of the primary median. */
+    const val OCR_RESCUE_MIN_CHAR_RATIO = 1.8f
+    /** Native-res tile rescue (portrait frames): tile size, overlap, and its ratio gate. */
+    const val OCR_RESCUE_TILE_PX = 512
+    const val OCR_RESCUE_TILE_OVERLAP_PX = 128
+    const val OCR_RESCUE_TILE_MIN_CHAR_RATIO = 1.5f
+    /**
+     * Tiles are cut from a frame at most this wide on its short side, so the
+     * pass costs and sees the same on every panel: a 20:9 phone page is 8
+     * tiles, where native 1440 px tiles would be 32, each half as wide
+     * relative to the page.
+     */
+    const val OCR_RESCUE_TILE_FRAME_SHORT_PX = 720
     const val LINE_MIN_SIZE_REF_UNITS = 10f
     const val LINE_MIN_CONFIDENCE = 0.35f
     const val ROTATED_ANGLE_DEG = 8f
@@ -94,6 +110,8 @@ object Tuning {
     const val WALL_FULL_RES_DELTA = 0.30f
     /** Minimum contrasting pixels in a 4x4 block to block quarter-scale flood-fill. */
     const val WALL_FULL_RES_MIN_PIXELS = 2
+    /** Or total soft contrast (deltas >= 0.7*soft) in a 4x4 block to block fill: seals thin gray outlines. */
+    const val WALL_FULL_RES_SUM_MIN = 0.75f
     /** Max per-channel RGB delta from modal interior before blocking flood on tinted bubbles. */
     const val WALL_CHROMA_MAX_DELTA = 44
 
@@ -162,6 +180,11 @@ object Tuning {
      * Past this, the page would stay in the source language with no explanation.
      */
     const val MLKIT_DOWNLOAD_TIMEOUT_MS = 30_000L
+    /**
+     * A pack the user asked for is about 30 MB, so 30 s would report a timeout
+     * on any connection slower than 8 Mbit/s while the download is still running.
+     */
+    const val MLKIT_PACK_DOWNLOAD_TIMEOUT_MS = 600_000L
     /**
      * A mask this many times the text's own box has flooded the page.
      * A real balloon stays well under it; painting the page covers the art.

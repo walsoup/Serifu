@@ -60,4 +60,29 @@ class BookIngestorScalingTest {
             }
         }
     }
+
+    @Test
+    fun `normal pages decode exactly as scaledSize says`() {
+        assertEquals(BookIngestor.scaledSize(1080, 2159, 1440), BookIngestor.decodeSize(1080, 2159, 1440))
+        assertEquals(800 to 1200, BookIngestor.decodeSize(800, 1200, 1440))
+    }
+
+    @Test
+    fun `webtoon strips keep a readable width`() {
+        // Capping the long side turned an 800x12000 strip into 96x1440.
+        assertEquals(96 to 1440, BookIngestor.scaledSize(800, 12_000, 1440))
+        val (width, height) = BookIngestor.decodeSize(800, 12_000, 1440)
+        assertTrue("width=$width", width >= 600)
+        assertEquals(12_000f / 800f, height.toFloat() / width, 0.1f)
+    }
+
+    @Test
+    fun `strips stay inside the memory and height limits`() {
+        for ((w, h) in listOf(800 to 40_000, 4_000 to 30_000, 690 to 200_000, 100 to 16_384)) {
+            val (width, height) = BookIngestor.decodeSize(w, h, 2400)
+            assertTrue("${w}x$h -> ${width}x$height", width in 1..w)
+            assertTrue("${w}x$h -> ${width}x$height", height in 1..16_383)
+            assertTrue("${w}x$h -> ${width}x$height", width.toLong() * height <= 2400L * 5_100)
+        }
+    }
 }

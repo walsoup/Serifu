@@ -69,6 +69,7 @@ class MlKitTranslationEngine(
         sessionFactory = sessions
     }
 
+    /** Guarded by itself: pages run on Default while the service closes on Main. */
     private val slots = HashMap<String, Slot>()
 
     override val id: EngineId = EngineId.MLKIT
@@ -122,8 +123,10 @@ class MlKitTranslationEngine(
     }
 
     override fun close() {
-        slots.values.forEach { it.session.close() }
-        slots.clear()
+        val open = synchronized(slots) {
+            slots.values.toList().also { slots.clear() }
+        }
+        open.forEach { it.session.close() }
     }
 
     private fun failureReason(timedOut: Boolean): UnavailableReason {
@@ -132,8 +135,12 @@ class MlKitTranslationEngine(
     }
 
     private fun evictIdle(now: Long) {
-        val stale = slots.filterValues { now - it.usedAt >= Tuning.TRANSLATOR_IDLE_MS }.keys
-        for (key in stale) slots.remove(key)?.session?.close()
+        val stale = synchronized(slots) {
+            val expired = slots.filterValues { now - it.usedAt >= Tuning.TRANSLATOR_IDLE_MS }
+            slots.keys.removeAll(expired.keys)
+            expired.values.toList()
+        }
+        stale.forEach { it.session.close() }
     }
 
     private suspend fun downloadModel(slot: Slot, request: PageTranslationRequest) {
@@ -246,14 +253,10 @@ class MlKitTranslationEngine(
 
     private fun client(source: SourceLanguage, target: String): Slot {
         val key = "${languageCode(source)}|${targetCode(target)}"
-        val existing = slots[key]
-        if (existing != null) {
-            existing.usedAt = clock()
-            return existing
+        return synchronized(slots) {
+            slots.getOrPut(key) { Slot(openSession(source, target), clock()) }
+                .also { it.usedAt = clock() }
         }
-        val created = Slot(openSession(source, target), clock())
-        slots[key] = created
-        return created
     }
 
     private fun openSession(source: SourceLanguage, target: String): TranslateSession {

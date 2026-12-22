@@ -45,7 +45,9 @@ class OverlayManager(
     private var attached = false
     var events: OverlayEvents? = null
 
-    val isHudShowing: Boolean get() = hud.parent != null
+    /** The HUD is still attached while it fades out, but it no longer counts as showing. */
+    private var hudLeaving = false
+    val isHudShowing: Boolean get() = hud.parent != null && !hudLeaving
 
     fun attach() {
         if (attached) return
@@ -98,6 +100,7 @@ class OverlayManager(
             dismissHud(animated = true)
             return
         }
+        dismissHudImmediately()
         val pillRect = pillRectOnScreen()
         if (pillRect == null) {
             if (!retried) {
@@ -137,13 +140,17 @@ class OverlayManager(
     fun dismissHud(animated: Boolean) {
         if (hud.parent == null) return
         hud.stopTimer()
+        hud.animate().cancel()
         if (!animated) {
+            hudLeaving = false
             hudParams = null
             remove(hud)
             events?.onHudDismissed()
             return
         }
+        hudLeaving = true
         hud.animate().alpha(0f).setDuration(Tuning.HUD_EXIT_MS.toLong()).withEndAction {
+            hudLeaving = false
             hudParams = null
             remove(hud)
             events?.onHudDismissed()
@@ -154,6 +161,7 @@ class OverlayManager(
         if (hud.parent == null) return
         hud.animate().cancel()
         hud.stopTimer()
+        hudLeaving = false
         hudParams = null
         remove(hud)
     }

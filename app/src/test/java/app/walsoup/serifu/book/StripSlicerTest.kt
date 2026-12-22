@@ -61,4 +61,13 @@ class StripSlicerTest {
         assertEquals(1, stitched.size)
         assertEquals("おはようございます！", stitched.single().text)
     }
+
+    @Test
+    fun `symbol boxes move with their line`() {
+        val slice = StripSlice(yOffset = 1000, height = 1600)
+        val line = OcrLine("縦", IntRect(10, 20, 30, 60), 1f, 0f, "ja", listOf(IntRect(10, 20, 30, 40)))
+        val stitched = StripSlicer.stitchOcrLines(listOf(slice to listOf(line))).single()
+        assertEquals(IntRect(10, 1020, 30, 1060), stitched.box)
+        assertEquals(listOf(IntRect(10, 1020, 30, 1040)), stitched.symbolBoxes)
+    }
 }

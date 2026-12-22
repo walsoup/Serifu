@@ -92,11 +92,16 @@ object BergamotCatalog {
      * Maps Serifu language tags onto Mozilla's catalog tags.
      * Chinese defaults to Simplified (`zh-Hans`); Norwegian (`no`) resolves to
      * Bokmål (`nb`), the only Norwegian catalog entry with English pairs.
+     *
+     * Idempotent: catalog tags name model folders, so `zh-Hans` must come back
+     * as `zh-Hans`. Lowercasing it once stored Chinese models in a folder the
+     * offline lookup never opened.
      */
-    fun catalogLanguage(tag: String): String = when (tag.lowercase()) {
-        "zh" -> "zh-Hans"
+    fun catalogLanguage(tag: String): String = when (val lower = tag.trim().lowercase()) {
+        "zh", "zh-hans" -> "zh-Hans"
+        "zh-hant" -> "zh-Hant"
         "no" -> "nb"
-        else -> tag.lowercase()
+        else -> lower
     }
 
     fun pairKey(from: String, to: String): PairKey =

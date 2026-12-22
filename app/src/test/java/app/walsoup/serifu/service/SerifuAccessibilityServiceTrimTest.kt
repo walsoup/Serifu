@@ -3,6 +3,7 @@ package app.walsoup.serifu.service
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.provider.Settings
+import app.walsoup.serifu.service.SerifuAccessibilityService.TrimAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -51,5 +52,16 @@ class SerifuAccessibilityServiceTrimTest {
         service.sendBroadcast(Intent(Intent.ACTION_INPUT_METHOD_CHANGED))
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertEquals("com.new.ime", service.imePackageForTest("reader.app"))
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun leavingTheCompanionAppKeepsModelsLoaded() {
+        val action = SerifuAccessibilityService.Companion::trimActionFor
+        assertEquals(TrimAction.NONE, action(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
+        assertEquals(TrimAction.NONE, action(ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
+        assertEquals(TrimAction.CLEAR_PAGES, action(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
+        assertEquals(TrimAction.RELEASE_MODELS, action(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL))
+        assertEquals(TrimAction.RELEASE_MODELS, action(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
     }
 }
