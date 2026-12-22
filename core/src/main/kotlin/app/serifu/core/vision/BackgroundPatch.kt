@@ -21,7 +21,15 @@ class BackgroundPatch(
     val isGradient: Boolean,
     /** Representative opaque ARGB color at the center of the reconstructed patch. */
     val centerColor: Int,
+    /**
+     * Full-resolution ARGB pixels of [sourceRect], opaque only where a source
+     * glyph was. Null falls back to painting the whole coarse patch.
+     */
+    val erased: IntArray? = null,
 ) {
+    fun withErased(pixels: IntArray?): BackgroundPatch =
+        BackgroundPatch(width, height, this.pixels, sourceRect, isGradient, centerColor, pixels)
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is BackgroundPatch) return false
@@ -30,7 +38,8 @@ class BackgroundPatch(
             sourceRect == other.sourceRect &&
             isGradient == other.isGradient &&
             centerColor == other.centerColor &&
-            pixels.contentEquals(other.pixels)
+            pixels.contentEquals(other.pixels) &&
+            erased.contentEquals(other.erased)
     }
 
     override fun hashCode(): Int {
@@ -40,6 +49,7 @@ class BackgroundPatch(
         result = 31 * result + isGradient.hashCode()
         result = 31 * result + centerColor
         result = 31 * result + pixels.contentHashCode()
+        result = 31 * result + erased.contentHashCode()
         return result
     }
 }

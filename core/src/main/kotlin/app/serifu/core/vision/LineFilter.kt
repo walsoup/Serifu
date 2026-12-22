@@ -59,6 +59,18 @@ object LineFilter {
         }
     }
 
+    /**
+     * Drops text that sits in the status or navigation bar: the clock and icons
+     * are read as stray characters and would be lettered over. A taller line
+     * that merely starts under a bar is page content and stays.
+     */
+    fun outsideBars(lines: List<OcrLine>, topBar: Int, bottomBar: Int, frameHeight: Int): List<OcrLine> =
+        lines.filterNot { line ->
+            val y = line.box.centerY
+            (y < topBar && line.box.height <= topBar) ||
+                (y >= frameHeight - bottomBar && line.box.height <= bottomBar)
+        }
+
     private fun overlapsPill(box: IntRect, pill: IntRect): Boolean {
         if (pill.contains(box)) return true
         val inter = pill.intersect(box)

@@ -27,9 +27,11 @@ class VerticalRetiler {
         frame: CapturedFrame,
         source: SourceLanguage,
         ocr: OcrEngine,
+        extended: List<OcrLine> = emptyList(),
     ): List<OcrLine> {
         if (!VerticalRetileMath.isEligibleLanguage(source) || lines.isEmpty()) return lines
-        val candidates = lines.filter { VerticalRetileMath.needsRetile(it) }
+        fun grew(line: OcrLine) = extended.any { it === line }
+        val candidates = lines.filter { VerticalRetileMath.needsRetile(it) || grew(it) }
         if (candidates.isEmpty()) return lines
         val strips = ArrayList<PlacedStrip>()
         try {
@@ -49,7 +51,10 @@ class VerticalRetiler {
                     val strip = strips.firstOrNull { it.candidate === line }
                     val scored = strip?.let { byCandidate[it] }
                     if (scored != null &&
-                        VerticalRetileMath.shouldAccept(line, scored.text, scored.confidence)
+                        (
+                            VerticalRetileMath.shouldAccept(line, scored.text, scored.confidence) ||
+                                (grew(line) && VerticalRetileMath.shouldAcceptExtension(line, scored.text, scored.confidence))
+                            )
                     ) {
                         line.copy(
                             text = scored.text,

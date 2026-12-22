@@ -13,9 +13,11 @@ import app.serifu.core.translate.PageTranslationResult
 import app.serifu.core.translate.TranslationEngine
 import app.serifu.core.vision.ClusterConfig
 import app.serifu.core.vision.ClusterOutcome
+import app.serifu.core.vision.InkCover
 import app.serifu.core.vision.OcrLine
 import app.serifu.core.vision.SpeechBubbleCluster
 import app.serifu.core.vision.SpeechBubbleClusterer
+import app.serifu.core.vision.VerticalRetileMath
 import app.serifu.core.vision.VisionInputs
 import app.walsoup.serifu.ml.OcrEngine
 import app.walsoup.serifu.ml.VerticalRetiler
@@ -96,7 +98,12 @@ class PagePipeline(
         val frameHeight = frame.bitmap.height
         val effectiveDensity = (densityOverride ?: metrics.density).coerceAtLeast(0.5f)
         val clusterStarted = now()
-        val retiled = retiler.retile(lines, frame, settings.sourceLanguage, ocr)
+        val grown = InkCover.grow(
+            lines,
+            frame.luma.full,
+            extendColumns = VerticalRetileMath.isEligibleLanguage(settings.sourceLanguage),
+        )
+        val retiled = retiler.retile(grown.lines, frame, settings.sourceLanguage, ocr, grown.extended)
         val config = ClusterConfig(
             source = settings.sourceLanguage,
             frameWidth = frameWidth,

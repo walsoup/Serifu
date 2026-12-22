@@ -17,6 +17,7 @@ import app.serifu.core.model.SfxMode
 import app.serifu.core.model.SourceLanguage
 import app.serifu.core.vision.ClusterConfig
 import app.serifu.core.vision.ColorSampler
+import app.serifu.core.vision.InkCover
 import app.serifu.core.vision.OcrLine
 import app.serifu.core.vision.Orientation
 import app.serifu.core.vision.SpeechBubbleCluster
@@ -92,7 +93,11 @@ class RenderingPipelinePixelTest {
             rgb = BitmapRgb(bitmap),
             refUnit = Tuning.refUnit(w, h),
         )
-        val outcome = SpeechBubbleClusterer.clusterWithVision(ocrLines, config, vision)
+        val outcome = SpeechBubbleClusterer.clusterWithVision(
+            InkCover.grow(ocrLines, full, extendColumns = true).lines,
+            config,
+            vision,
+        )
         val translations = outcome.clusters.associate { c ->
             c.id to (translationsBySource[c.sourceText] ?: translationsBySource.values.firstOrNull().orEmpty())
         }
@@ -629,8 +634,8 @@ class RenderingPipelinePixelTest {
             // Scrub SFX inside the sink panel's two small ovals. ML Kit misses
             // these giant glyphs in the full frame on device; the rescue passes
             // (half-scale, then native-res tiles) supply lines like these.
-            OcrLine("ゴシ", rect(w7, h7, 0.58f, 0.072f, 0.623f, 0.131f), 0.95f, 0f, "ja", emptyList()),
-            OcrLine("ゴシ", rect(w7, h7, 0.449f, 0.173f, 0.494f, 0.236f), 0.95f, 0f, "ja", emptyList()),
+            OcrLine("ゴシ", rect(w7, h7, 0.585f, 0.070f, 0.612f, 0.113f), 0.95f, 0f, "ja", emptyList()),
+            OcrLine("ゴシ", rect(w7, h7, 0.450f, 0.168f, 0.477f, 0.205f), 0.95f, 0f, "ja", emptyList()),
         )
         val tr7 = mapOf(
             "きのうの朝からもう24時間以上ここにいるよ" to "I've been here over 24 hours since yesterday morning.",
@@ -669,7 +674,7 @@ class RenderingPipelinePixelTest {
             // patch must stay oval-sized (ratio assert below).
             assertTrue(
                 "page007 ゴシ should keep organic clean contour or a contained patch: union=$union patch=${bubble.patch} kind=${bubble.kind} clip=${bubble.clipToClean}",
-                bubble.clipToClean || bubble.patch.width() <= union.width * 3f,
+                bubble.cleanPath != null || bubble.patch.width() <= union.width * 3f,
             )
             val ratio = (bubble.patch.width() * bubble.patch.height()) /
                 (union.width.coerceAtLeast(1) * union.height.coerceAtLeast(1)).toFloat()
@@ -710,6 +715,50 @@ class RenderingPipelinePixelTest {
             assertNotEquals(0, bubble.fillColor)
             val contrast = ColorSampler.contrastRatio(bubble.fillColor, bubble.textColor)
             assertTrue("page008 WCAG contrast >= 4.5, got $contrast", contrast >= 4.5f)
+        }
+    }
+
+    @Test
+    fun captionsOverScreentoneLoseTheirGlyphsButKeepTheArtwork() {
+        val file = File("src/main/assets/manga/blackjack/page_008.webp")
+        // The phone shows the page scaled to the screen width.
+        val source = BitmapFactory.decodeFile(file.absolutePath)
+        val k = 1080f / source.width
+        val bmp = Bitmap.createScaledBitmap(source, 1080, (source.height * k).toInt(), true)
+            .copy(Bitmap.Config.ARGB_8888, true)
+        fun box(l: Int, t: Int, r: Int, b: Int) =
+            IntRect((l * k).toInt(), (t * k).toInt(), (r * k).toInt(), (b * k).toInt())
+        // One box per column, slightly too small and missing the last glyph, as ML Kit reports them.
+        val lines = listOf(
+            OcrLine("僕は今", box(195, 53, 222, 142), 0.9f, 0f, "ja", emptyList()),
+            OcrLine("永禄大学附属病院", box(157, 53, 184, 310), 0.9f, 0f, "ja", emptyList()),
+            OcrLine("研修医をしてい", box(117, 53, 142, 275), 0.9f, 0f, "ja", emptyList()),
+            OcrLine("3ヵ月", box(666, 53, 690, 145), 0.9f, 0f, "ja", emptyList()),
+            OcrLine("永禄大学医学部卒業か", box(701, 53, 733, 374), 0.9f, 0f, "ja", emptyList()),
+            OcrLine("えいろく", box(736, 56, 746, 108), 0.9f, 0f, "ja", emptyList()),
+        )
+        val before = bmp.copy(Bitmap.Config.ARGB_8888, false)
+        val (rendered, page) = runPipelineAndPaint(
+            bmp, lines, mapOf("x" to "I am a resident at the hospital."), Settings(), densityOverride = 2.6f,
+        )
+        savePng(rendered, "07_captions_over_screentone.png")
+        assertTrue(page.bubbles.isNotEmpty())
+
+        fun darkest(rect: IntRect): Int {
+            var low = 255
+            for (y in rect.top until rect.bottom) for (x in rect.left until rect.right) {
+                low = min(low, Color.green(rendered.getPixel(x, y)))
+            }
+            return low
+        }
+        // The glyphs the boxes missed: で on the left, ら on the right.
+        assertTrue("left column end survived", darkest(box(157, 318, 184, 338)) > 45)
+        assertTrue("right column end survived", darkest(box(705, 382, 730, 405)) > 45)
+        // Artwork between and beside the captions is untouched.
+        for ((x, y) in listOf(300 to 200, 640 to 330, 235 to 380, 110 to 400)) {
+            val px = (x * k).toInt()
+            val py = (y * k).toInt()
+            assertEquals("artwork changed at $x,$y", before.getPixel(px, py), rendered.getPixel(px, py))
         }
     }
 

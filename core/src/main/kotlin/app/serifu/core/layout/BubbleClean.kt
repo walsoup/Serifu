@@ -74,6 +74,12 @@ class CleanContour(val xy: FloatArray) {
  * of the ink outline so balloon borders survive cleanly.
  */
 object BubbleClean {
+    /**
+     * A full-resolution mask is the balloon itself, so the clean follows it. A
+     * coarse one can miss strokes, and the source box is always covered as well.
+     */
+    fun isExact(mask: RowSpans): Boolean = mask.scale == 1
+
     fun contours(mask: RowSpans, cover: IntRect): List<CleanContour> {
         val coverBox = cover.expand(Tuning.CLEAN_COVER_PAD_PX)
         val hasMultiSegments = mask.rowSegments?.any { it.size > 2 } == true
@@ -129,7 +135,7 @@ object BubbleClean {
         var pendingGap = 0
         for (row in 0 until mask.height) {
             val yTop = (mask.y0 + row) * mask.scale.toFloat()
-            val overlaps = yTop + mask.scale >= coverBox.top && yTop <= coverBox.bottom
+            val overlaps = !isExact(mask) && yTop + mask.scale >= coverBox.top && yTop <= coverBox.bottom
             // Bold CJK fills its rows with ink, so the flood never marks them.
             // Keep those rows in the balloon or the source shows through the translation.
             if (mask.isEmptyRow(row) && !overlaps) {
@@ -332,7 +338,9 @@ object BubbleClean {
             xsL[i] = l
             xsR[i] = r
         }
-        val tipExtend = (half - inset * 0.5f).coerceAtLeast(0.5f)
+        // The painter feathers the edge outwards, so a flat tip needs more room than a
+        // sloped side or it shaves the top and bottom of the outline.
+        val tipExtend = (half - inset * 1.5f).coerceAtLeast(0.5f)
         val topY = if (rows[0].overlaps) min(rows[0].y - half, cover.top.toFloat()) else rows[0].y - tipExtend
         val bottomY = if (rows.last().overlaps) max(rows.last().y + half, cover.bottom.toFloat()) else rows.last().y + tipExtend
         val xy = FloatArray((rows.size + 2) * 4)

@@ -26,6 +26,7 @@ import app.serifu.core.model.QualityMode
 import app.serifu.core.model.SourceLanguage
 import app.serifu.core.model.TriggerMode
 import app.serifu.core.translate.EngineId
+import app.serifu.core.vision.LineFilter
 import app.serifu.core.vision.SelfDetection
 import app.walsoup.serifu.debug.PipelineTimings
 import app.walsoup.serifu.ml.OcrEngine
@@ -605,7 +606,12 @@ class TranslationCoordinator(
                 }
                 val ocrStarted = clock()
                 val lines = try {
-                    ocr.recognizeWithRescue(frame.bitmap, settings.sourceLanguage)
+                    LineFilter.outsideBars(
+                        ocr.recognizeWithRescue(frame.bitmap, settings.sourceLanguage),
+                        topInset,
+                        bottomInset,
+                        frameH,
+                    )
                 } catch (cancelled: CancellationException) {
                     abandonUnlessCancelled(generation, cancelled)
                     return

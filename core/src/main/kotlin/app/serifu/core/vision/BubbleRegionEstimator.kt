@@ -152,6 +152,15 @@ object BubbleRegionEstimator {
             }
         }
 
+        // A balloon that closes right around its text leaves the coarse flood with
+        // scraps between the strokes, never reaching past the text on every side.
+        val reachesPastText = flooded?.mask?.boundingBoxFrame()?.contains(unionRect) == true
+        if (full != null && !reachesPastText) {
+            SnugBalloon.trace(full, unionRect, charSizePx)
+                ?.let { snugResult(it, unionRect, padPx, frame) }
+                ?.let { return it }
+        }
+
         val found = flooded ?: return fallback.copy(leaked = true)
         if (hugsGlyphs(found.mask, unionRect, charSizePx, scale)) return fallback.copy(leaked = true)
         val mask = found.mask
@@ -174,6 +183,16 @@ object BubbleRegionEstimator {
             ),
         ).union(maskFrame).intersect(frame)
         if (lettering.isEmpty || patch.isEmpty) return fallback
+        return RegionResult(mask, lettering, patch, leaked = false)
+    }
+
+    private fun snugResult(mask: RowSpans, unionRect: IntRect, padPx: Int, frame: IntRect): RegionResult? {
+        val box = mask.boundingBox() ?: return null
+        val bound = IntRect(mask.x0, mask.y0, mask.x0 + mask.width, mask.y0 + mask.height)
+        val lettering = computeLetteringQ(mask, bound, box, unionRect, padPx = 0, scale = 1)
+            ?.intersect(frame) ?: return null
+        val patch = lettering.union(unionRect.expand(padPx)).union(box).intersect(frame)
+        if (lettering.isEmpty || patch.isEmpty) return null
         return RegionResult(mask, lettering, patch, leaked = false)
     }
 
@@ -731,6 +750,7 @@ object BubbleRegionEstimator {
         //    not a smooth gradient sky drifting past BG_TOLERANCE.
         if (full != null) {
             if (!hasUniformInterior(filled, bound, unionQ, bg, scale, full)) return null
+            if (isShaded(quarter, visited, bound, coverQ, bg)) return null
             if (!hasCrispBoundary(quarter, filled, bound, bg, scale, full, rgb, refRgb)) return null
         }
 
@@ -772,6 +792,35 @@ object BubbleRegionEstimator {
         val maskArea = covered.width.toLong() * covered.height.toLong()
         if (effectiveTextArea > 0 && maskArea > Tuning.REGION_MASK_AREA_FACTOR * effectiveTextArea) return null
         return Flooded(mask, minX, maxX)
+    }
+
+    /**
+     * True when the flooded area drifts in tone the way a shaded panel does.
+     * Balloons are one flat colour; filling a gradient flat leaves a visible blot.
+     */
+    private fun isShaded(
+        quarter: LumaImage,
+        visited: BooleanArray,
+        bound: IntRect,
+        coverQ: IntRect,
+        bg: Float,
+    ): Boolean {
+        val w = bound.width
+        val glyphs = coverQ.expand(1)
+        var inside = 0
+        var drifting = 0
+        for (row in 1 until bound.height - 1) {
+            for (col in 1 until w - 1) {
+                val i = row * w + col
+                if (!visited[i] || !visited[i - 1] || !visited[i + 1] || !visited[i - w] || !visited[i + w]) continue
+                val x = bound.left + col
+                val y = bound.top + row
+                if (glyphs.contains(x, y)) continue
+                inside++
+                if (abs(quarter[x, y] / 255f - bg) > Tuning.REGION_SHADED_DELTA) drifting++
+            }
+        }
+        return inside >= 24 && drifting > inside * Tuning.REGION_SHADED_FRACTION
     }
 
     /**

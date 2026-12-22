@@ -851,7 +851,9 @@ private fun HomeSettingLine(
                 .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
+            // A long value gives way to the label, never the other way round.
+            val labelFirst = subtitle == null && value != null
+            Column(if (labelFirst) Modifier else Modifier.weight(1f)) {
                 Text(label, style = type.bodyLarge, color = scheme.onSurface)
                 if (subtitle != null) {
                     Text(subtitle, style = type.bodySmall, color = accent)
@@ -869,7 +871,8 @@ private fun HomeSettingLine(
                     color = accent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 260.dp),
+                    textAlign = TextAlign.End,
+                    modifier = if (labelFirst) Modifier.weight(1f) else Modifier.widthIn(max = 260.dp),
                 )
             }
             if (onClick != null) {

@@ -93,6 +93,33 @@ class OnDeviceTranslationEngineTest {
     }
 
     @Test
+    fun kanaLeftUntranslatedIsRomanizedForLatinTargetsOnly() = runBlocking {
+        val models = BergamotModelManager(RuntimeEnvironment.getApplication())
+        val echo = object : TranslationEngine {
+            override val id = EngineId.MLKIT
+            override suspend fun availability(source: SourceLanguage, target: String) = EngineAvailability.Ready
+            override suspend fun translatePage(request: PageTranslationRequest) =
+                PageTranslationResult(id, mapOf(1 to "ちゅううう", 2 to "Hello", 3 to "……"))
+            override fun close() = Unit
+        }
+        val router = OnDeviceTranslationEngine(
+            mlKit = echo,
+            bergamot = BergamotTranslationEngine(models),
+            models = models,
+            preferred = { OnDeviceEngine.MLKIT },
+        )
+        try {
+            val english = router.translatePage(page()).byId
+            assertFalse(english.getValue(1), english.getValue(1).any { it in '\u3040'..'\u30FF' })
+            assertEquals("Hello", english[2])
+            assertEquals("……", english[3])
+            assertEquals("ちゅううう", router.translatePage(page().copy(target = "ja")).byId[1])
+        } finally {
+            router.close()
+        }
+    }
+
+    @Test
     fun bergamotCancellationDoesNotFallBack() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         installJaEn(context)

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -1467,6 +1468,8 @@ fun ExpressiveButtonGroup(
                         onCheckedChange = { checked -> if (checked) onSelect(index) },
                         modifier = Modifier.weight(1f),
                         enabled = itemEnabled,
+                        // The default 24 dp sides cut "On-device" short in a three-up group.
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         colors = ToggleButtonDefaults.colors(
                             containerColor = c.inactive,
                             contentColor = c.textSecondary,

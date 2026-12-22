@@ -154,6 +154,9 @@ object SpeechBubbleClusterer {
         val rotated: Boolean,
         val members: List<OcrLine>,
         val filteredMembers: List<FilteredLine>,
+        /** Every box that holds source ink: the lines plus their furigana. */
+        val inkBoxes: List<IntRect>,
+        val glyphSizePx: Float,
     )
 
     private fun prelimBuild(
@@ -187,6 +190,8 @@ object SpeechBubbleClusterer {
             rotated = members.all { it.rotated },
             members = lines,
             filteredMembers = members,
+            inkBoxes = lines.map { it.box } + members.flatMap { attachedFurigana[it].orEmpty() },
+            glyphSizePx = min(sizes[sizes.size / 2], lines.maxOf { InkCover.glyphSize(it.box, it.text) }.toFloat()),
         )
     }
 
@@ -215,8 +220,13 @@ object SpeechBubbleClusterer {
             orientation = part.orientation,
         )
         val frame = IntRect(0, 0, config.frameWidth, config.frameHeight)
-        val bgPatch = if (kind == BubbleKind.FREE_TEXT && region.mask == null) {
-            BackgroundInpainter.estimate(vision.rgb, part.coverRect, part.charSizePx, frame)
+        val open = region.mask == null && (kind == BubbleKind.FREE_TEXT || kind == BubbleKind.DIALOGUE)
+        val bgPatch = if (open) {
+            BackgroundInpainter.estimate(vision.rgb, part.coverRect, part.charSizePx, frame)?.let { patch ->
+                patch.withErased(
+                    GlyphEraser.erase(vision.rgb, vision.full, patch.sourceRect, part.inkBoxes, part.glyphSizePx),
+                )
+            }
         } else {
             null
         }

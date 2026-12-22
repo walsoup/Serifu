@@ -76,6 +76,26 @@ object VerticalRetileMath {
     }
 
     /**
+     * Accepts a new reading of a column that grew past what OCR first reported:
+     * it has to add characters, fit the taller box, and still contain most of
+     * the original reading.
+     */
+    fun shouldAcceptExtension(
+        original: OcrLine,
+        candidateText: String,
+        candidateConfidence: Float,
+    ): Boolean {
+        val before = original.text.trim()
+        val after = candidateText.trim()
+        if (after.length <= before.length) return false
+        if (candidateConfidence > 0f && candidateConfidence < Tuning.LINE_MIN_CONFIDENCE) return false
+        if (countMismatch(original.box, after) > Tuning.VERTICAL_RETILE_COUNT_MISMATCH) return false
+        val pool = after.toMutableList()
+        val shared = before.count { pool.remove(it) }
+        return shared >= before.length * 0.6f
+    }
+
+    /**
      * Median luma on a 3 px outer ring around [box] (falling back to the box
      * interior if the ring is out of bounds). Works symmetrically for both
      * dark-on-light and light-on-dark bubbles, even on dense kanji boxes.

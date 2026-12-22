@@ -154,7 +154,10 @@ class LetteringRenderer(context: Context) {
             // inside the bubble interior, clamped to the contour bounds) to the
             // clean fill so no source stroke shows through.
             val sourceBox = RectF(cluster.coverRect.toRectF()).apply { union(cluster.unionRect.toRectF()) }
-            if (sourceBox.width() > 8f && sourceBox.height() > 8f && !coversSourceBox(cs, sourceBox)) {
+            if (sourceBox.width() > 8f && sourceBox.height() > 8f &&
+                !BubbleClean.isExact(cluster.bubbleMask!!) &&
+                !coversSourceBox(cs, sourceBox)
+            ) {
                 val bounds = RectF()
                 p.computeBounds(bounds, true)
                 val rect = RectF(sourceBox).apply { inset(-3f, -3f) }
@@ -470,6 +473,31 @@ class LetteringRenderer(context: Context) {
             dpScale,
         )
         val expandedPastOrganic = organic && !useOrganicClean
+        // Open text has no balloon to repaint: lift out the glyphs themselves so
+        // nearby outlines and shading survive, and let the halo carry the contrast.
+        val erased = if (organic || captionInterior != null) null else cluster.backgroundPatch?.let(::erasedBitmap)
+        if (erased != null) {
+            val source = cluster.backgroundPatch!!
+            return RenderBubble(
+                id = cluster.id,
+                kind = cluster.kind,
+                patch = source.sourceRect.toRectF(),
+                patchCornerPx = corner,
+                fillColor = fillColor,
+                textColor = textColor,
+                layout = fitted,
+                layoutOrigin = origin,
+                rotationDeg = 0f,
+                seamless = true,
+                outlineColor = 0,
+                sourceTextForDebug = cluster.sourceText,
+                textOutlineColor = haloFor(fillColor, textColor, source.isGradient),
+                textOutlineWidthPx = dp(ERASED_HALO_DP, dpScale),
+                overhangPadPx = overhangPad,
+                backgroundBitmap = erased,
+                clipToPatch = false,
+            )
+        }
         return RenderBubble(
             id = cluster.id,
             kind = cluster.kind,
@@ -483,8 +511,11 @@ class LetteringRenderer(context: Context) {
             seamless = !isCaption,
             outlineColor = 0,
             sourceTextForDebug = cluster.sourceText,
-            cleanPath = if (useOrganicClean) clean else null,
-            softFeatherPx = if (expandedPastOrganic) dp(4f, dpScale) else 0f,
+            // Lettering too wide for its balloon hangs over the edge on a halo; the
+            // balloon itself is still cleaned along its own outline, never as a block.
+            cleanPath = if (organic) clean else null,
+            textOutlineColor = if (expandedPastOrganic) haloFor(fillColor, textColor, textured = false) else 0,
+            textOutlineWidthPx = if (expandedPastOrganic) dp(ERASED_HALO_DP, dpScale) else 0f,
             clipToClean = useOrganicClean,
             overhangPadPx = overhangPad,
         )
@@ -744,7 +775,8 @@ class LetteringRenderer(context: Context) {
             // so untouched gradient/screentone artwork outside the Japanese column stays 100% intact.
             patch = RectF(bgPatch.sourceRect.toRectF())
             clampPatchToFrame(patch, frameRect)
-            bgBitmap = buildFeatheredBackgroundBitmap(bgPatch, frameRect, featherPx = max(dp(4.5f, dpScale), 8f))
+            bgBitmap = erasedBitmap(bgPatch)
+                ?: buildFeatheredBackgroundBitmap(bgPatch, frameRect, featherPx = max(dp(4.5f, dpScale), 8f))
             clipToPatch = false
         } else {
             val slop = max(dp(3f, dpScale), cluster.charSizePx * 0.12f)
@@ -760,15 +792,11 @@ class LetteringRenderer(context: Context) {
             textPlate.centerY() - fitted.height / 2f,
         )
 
-        val haloColor = if (texturedBg) {
-            if (ColorSampler.relativeLuminance(textColor) < 0.2f) Tuning.PAPER_ARGB else Tuning.INK_ARGB
-        } else {
-            0
-        }
-        val haloWidth = if (texturedBg) {
-            dp(if (bgBitmap != null) 2.6f else Tuning.FREE_TEXT_HALO_STROKE_DP, dpScale)
-        } else {
-            0f
+        val haloColor = if (texturedBg || bgBitmap != null) haloFor(fillColor, textColor, texturedBg) else 0
+        val haloWidth = when {
+            bgBitmap != null -> dp(ERASED_HALO_DP, dpScale)
+            texturedBg -> dp(Tuning.FREE_TEXT_HALO_STROKE_DP, dpScale)
+            else -> 0f
         }
 
         return RenderBubble(
@@ -793,6 +821,28 @@ class LetteringRenderer(context: Context) {
             backgroundBitmap = bgBitmap,
             clipToPatch = clipToPatch,
         )
+    }
+
+    /** Glyph-shaped replacement pixels at full resolution, or null when none were computed. */
+    private fun erasedBitmap(patch: BackgroundPatch): Bitmap? = patch.erased?.let { pixels ->
+        Bitmap.createBitmap(pixels, patch.sourceRect.width, patch.sourceRect.height, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Halo behind lettering that sits directly on the page. On plain paper it
+     * matches the paper, so it only shows where the text crosses a line.
+     */
+    private fun haloFor(fill: Int, text: Int, textured: Boolean): Int {
+        if (!textured) return fill or (0xFF shl 24)
+        val r = Color.red(fill)
+        val g = Color.green(fill)
+        val b = Color.blue(fill)
+        val grey = max(r, max(g, b)) - min(r, min(g, b)) < 12
+        return if (ColorSampler.relativeLuminance(text) < 0.2f) {
+            if (grey) Color.WHITE else Tuning.PAPER_ARGB
+        } else {
+            if (grey) Color.BLACK else Tuning.INK_ARGB
+        }
     }
 
     /**
@@ -1465,6 +1515,7 @@ class LetteringRenderer(context: Context) {
     private fun IntRect.toRectF(): RectF = RectF(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
 
     companion object {
+        private const val ERASED_HALO_DP = 2.6f
         private val CHAR_PACK_LANGS = setOf("ja", "zh", "th", "lo", "km", "my")
         private val RTL_LANGS = setOf("ar", "he", "iw", "fa", "ur")
         private val DEDUP_STRIP_REGEX = Regex("[\\s\\p{P}]+")

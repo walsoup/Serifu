@@ -143,6 +143,25 @@ object Tuning {
     /** Density-scaled feather width for organic bubble cleans. */
     const val CLEAN_FEATHER_DP = 1.2f
     const val PATCH_PAD_DP = 4f
+    /** Lines thinner than this carry no reliable stroke shapes to grow. */
+    const val INK_COVER_MIN_GLYPH_PX = 8
+    /** Least luma difference (0-255) between lettering and background to trace strokes. */
+    const val INK_COVER_MIN_CONTRAST = 60
+    /** How far past an OCR box, in glyph sizes, a cut-off stroke may reach. */
+    const val INK_COVER_SNAP_FACTOR = 0.45f
+    /** Glyphs a vertical column may gain at each end. */
+    const val INK_COVER_MAX_EXTRA_GLYPHS = 4
+    /** Luma difference (0-255) from the local background that counts as a stroke to erase. */
+    const val ERASE_INK_DELTA = 16
+    /** Local grain (0-255) up to which a background counts as plain, not screentone. */
+    const val ERASE_QUIET_GRAIN = 5
+    /** Above this area the coarse background patch is used instead. */
+    const val ERASE_MAX_PIXELS = 1_600_000L
+    /** Largest search area, in pixels, for balloons that close right around their text. */
+    const val SNUG_MAX_PIXELS = 400_000L
+    /** Share of a balloon interior that may drift in tone before it is shading, not paper. */
+    const val REGION_SHADED_FRACTION = 0.12f
+    const val REGION_SHADED_DELTA = 0.045f
     /** Below this ring stddev, FREE_TEXT sits on clean paper/solid tone rather than busy art. */
     const val FREE_TEXT_UNIFORM_STDDEV_MAX = 0.10f
     /** Soft concentric feather halo width around FREE_TEXT patches. */

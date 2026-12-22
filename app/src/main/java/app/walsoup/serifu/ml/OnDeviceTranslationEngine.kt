@@ -53,7 +53,26 @@ class OnDeviceTranslationEngine(
         }
     }
 
-    override suspend fun translatePage(request: PageTranslationRequest): PageTranslationResult {
+    override suspend fun translatePage(request: PageTranslationRequest): PageTranslationResult =
+        romanizeLeftovers(request, translateWithBackend(request))
+
+    /**
+     * Drawn-out sounds (ちゅううう) come back from the models unchanged. In a
+     * target that does not use kana they read as untranslated, so romanize them.
+     */
+    private fun romanizeLeftovers(request: PageTranslationRequest, result: PageTranslationResult): PageTranslationResult {
+        if (request.source != SourceLanguage.JA || request.target.substringBefore('-') == "ja") return result
+        val leftovers = result.byId.filterValues(::isOnlyKana)
+        if (leftovers.isEmpty()) return result
+        return result.copy(byId = result.byId + leftovers.mapValues { SfxRomanizer.romanize(it.value, request.source) })
+    }
+
+    private fun isOnlyKana(text: String): Boolean {
+        val letters = text.filter { it.isLetter() }
+        return letters.isNotEmpty() && letters.all { it in '\u3040'..'\u30FF' }
+    }
+
+    private suspend fun translateWithBackend(request: PageTranslationRequest): PageTranslationResult {
         if (canUseBergamot(request.source, request.target)) {
             return try {
                 bergamot.translatePage(request)

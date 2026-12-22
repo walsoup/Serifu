@@ -243,9 +243,16 @@ class OverlayManager(
     }
 
     fun systemBars(): VerticalInsets {
-        val insets = canvas.rootWindowInsets?.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
-            ?: pill.rootWindowInsets?.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
-        return VerticalInsets(insets?.top ?: 0, insets?.bottom ?: 0)
+        // Overlay windows are laid out over the bars, so some systems (One UI on
+        // Android 16) report no bar insets to them. The display's own metrics and
+        // the cutout still do.
+        val types = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+        val sources = listOfNotNull(
+            canvas.rootWindowInsets,
+            pill.rootWindowInsets,
+            wm.maximumWindowMetrics.windowInsets,
+        ).map { it.getInsetsIgnoringVisibility(types) }
+        return VerticalInsets(sources.maxOfOrNull { it.top } ?: 0, sources.maxOfOrNull { it.bottom } ?: 0)
     }
 
     /**
