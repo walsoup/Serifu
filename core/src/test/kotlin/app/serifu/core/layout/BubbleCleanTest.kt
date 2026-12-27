@@ -64,4 +64,19 @@ class BubbleCleanTest {
         val contours = BubbleClean.contours(mask, glyphs)
         assertEquals(2, contours.size)
     }
+
+    @Test
+    fun tracedMaskWithSplitRowsIsNotWidenedToTheCoverBox() {
+        // Two segments on some rows, as beside a tail. The text box pokes out on both sides.
+        val rows = Array(60) { if (it in 20 until 40) intArrayOf(20, 45, 50, 79) else intArrayOf(20, 79) }
+        val mask = RowSpans(0, 0, 100, 60, IntArray(60) { 20 }, IntArray(60) { 79 }, scale = 1, rowSegments = rows)
+        val contours = BubbleClean.contours(mask, IntRect(10, 10, 90, 50))
+        for (y in 0 until 60) {
+            for (x in listOf(12, 17, 82, 87)) {
+                assertFalse(contours.any { it.contains(x + 0.5f, y + 0.5f) }, "outline at $x,$y painted over")
+            }
+        }
+        assertTrue(contours.any { it.contains(30.5f, 30.5f) })
+        assertTrue(contours.any { it.contains(65.5f, 30.5f) })
+    }
 }

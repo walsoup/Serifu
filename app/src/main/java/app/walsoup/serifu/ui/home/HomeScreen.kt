@@ -93,7 +93,7 @@ import app.walsoup.serifu.settings.Settings
 import app.walsoup.serifu.ui.components.ActiveModelStatusCard
 import app.walsoup.serifu.ui.components.LaunchableApp
 import app.walsoup.serifu.ui.components.rememberBergamotRoute
-import app.walsoup.serifu.ui.components.rememberLaunchableApps
+import app.walsoup.serifu.ui.components.rememberReaderApps
 import app.walsoup.serifu.ui.nav.Routes
 import app.walsoup.serifu.ui.testpage.TestPageActivity
 import app.walsoup.serifu.ui.theme.ExpressiveSerifuTheme
@@ -137,6 +137,7 @@ private fun HomeContent(
     val isServiceActive by (app?.isServiceActive ?: kotlinx.coroutines.flow.MutableStateFlow(true)).collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val downloadedCodes by LanguageModelManager.downloadedCodes.collectAsStateWithLifecycle()
+    val packsChecked by LanguageModelManager.packsChecked.collectAsStateWithLifecycle()
     val inProgressCodes by LanguageModelManager.inProgressCodes.collectAsStateWithLifecycle()
     val bergamotReadyKeys by (app?.bergamotModels?.readyKeys ?: kotlinx.coroutines.flow.MutableStateFlow(emptySet()))
         .collectAsStateWithLifecycle()
@@ -148,10 +149,10 @@ private fun HomeContent(
     val density = LocalDensity.current
     var footerHeightPx by remember { mutableIntStateOf(0) }
 
-    val launchableApps = rememberLaunchableApps()
-    val selectedLaunchableReaders = remember(launchableApps, readers) {
-        launchableApps.filter { it.packageName in readers }
-    }
+    val readerApps = rememberReaderApps(readers)
+    // Until the lookup is done, the chosen readers count as there.
+    val readersLoading = readerApps == null
+    val selectedLaunchableReaders = readerApps.orEmpty()
     val installedReaders = selectedLaunchableReaders
     var showReaderPicker by remember { mutableStateOf(false) }
 
@@ -163,7 +164,8 @@ private fun HomeContent(
     val neededCodes = remember(settings.sourceLanguage, settings.targetLanguage) {
         listOf(settings.sourceLanguage.tag, settings.targetLanguage).distinct()
     }
-    val missingMlKitCodes = neededCodes.filter { it !in downloadedCodes }
+    // Nothing counts as missing until the packs on disk have been looked at.
+    val missingMlKitCodes = if (packsChecked) neededCodes.filter { it !in downloadedCodes } else emptyList()
     val mlKitDownloading = neededCodes.any { it in inProgressCodes }
     val mlKitReady = missingMlKitCodes.isEmpty()
 
@@ -242,10 +244,12 @@ private fun HomeContent(
 
             if (settings.onboardingDone && isServiceActive && settings.mode != TriggerMode.OFF) {
                 Spacer(Modifier.height(10.dp))
-                if (installedReaders.isEmpty()) {
+                if (installedReaders.isEmpty() && !readersLoading) {
                     ReadersBanner(onClick = { onNavigate(Routes.Readers) })
                 } else {
-                    val watchingText = if (installedReaders.size == 1) {
+                    val watchingText = if (readersLoading) {
+                        "" // Keeps the line's height, so nothing jumps when the name arrives.
+                    } else if (installedReaders.size == 1) {
                         stringResource(R.string.home_status_watching_one, installedReaders.first().label)
                     } else {
                         stringResource(R.string.home_status_watching, installedReaders.size)
@@ -308,7 +312,6 @@ private fun HomeContent(
                     settings = settings,
                     onOpenEngine = { onNavigate(Routes.Engine) },
                     onOpenLanguages = { onNavigate(Routes.Languages) },
-                    showReadyState = true,
                     resolvedRoute = resolvedBergamot,
                     showAction = true,
                     modifier = Modifier.padding(top = 16.dp),
@@ -377,7 +380,8 @@ private fun HomeContent(
             SectionLabel(stringResource(R.string.config_label))
             val bergamotUnsupported = usingBergamot && resolvedBergamot != null &&
                 !resolvedBergamot.loading && resolvedBergamot.route == null
-            val bergamotMissing = usingBergamot && !bergamotReady && !bergamotUnsupported
+            val bergamotMissing = usingBergamot && resolvedBergamot?.loading != true &&
+                !bergamotReady && !bergamotUnsupported
             val mlKitMissing = active.usingMlKit && missingMlKitCodes.isNotEmpty()
             val showModelWarning = mlKitMissing || bergamotMissing || bergamotUnsupported
             HomeSettingLine(
@@ -410,17 +414,19 @@ private fun HomeContent(
             )
             HomeSettingLine(
                 label = stringResource(R.string.reader_apps_label),
-                value = if (installedReaders.isEmpty()) {
+                value = if (readersLoading) {
+                    pluralStringResource(R.plurals.apps_count, readers.size, readers.size)
+                } else if (installedReaders.isEmpty()) {
                     stringResource(R.string.none_selected)
                 } else {
                     pluralStringResource(R.plurals.apps_count, installedReaders.size, installedReaders.size)
                 },
-                subtitle = if (installedReaders.isNotEmpty()) {
+                subtitle = if (readersLoading || installedReaders.isNotEmpty()) {
                     stringResource(R.string.reader_apps_summary)
                 } else {
                     null
                 },
-                warning = installedReaders.isEmpty() && settings.onboardingDone,
+                warning = !readersLoading && installedReaders.isEmpty() && settings.onboardingDone,
                 onClick = { onNavigate(Routes.Readers) },
             )
             HomeSettingLine(
@@ -499,6 +505,7 @@ private fun HomeContent(
                     },
                     style = HomeActionStyle.Ghost,
                 )
+                readersLoading -> Unit
                 installedReaders.isEmpty() -> HomeActionButton(
                     text = stringResource(R.string.home_select_readers_cta),
                     onClick = { onNavigate(Routes.Readers) },

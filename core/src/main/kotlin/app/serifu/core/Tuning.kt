@@ -159,6 +159,18 @@ object Tuning {
     const val ERASE_MAX_PIXELS = 1_600_000L
     /** Largest search area, in pixels, for balloons that close right around their text. */
     const val SNUG_MAX_PIXELS = 400_000L
+    /** Largest share of the frame a balloon interior may take up; past that it is open page. */
+    const val BALLOON_MAX_FRAME_FRACTION = 0.15f
+    /** Most empty paper a balloon may hold per area of lettering. */
+    const val BALLOON_MAX_PAPER_PER_INK = 40L
+    /** Slant up to which lettering in a balloon still counts as dialogue, not a sound effect. */
+    const val BALLOON_MAX_TILT_DEG = 25f
+    /** Lines of one balloon farther apart than this, in glyph sizes, are separate texts. */
+    const val BALLOON_TEXT_REACH = 2.5f
+    /** Size ratio beyond which lines of one balloon are separate texts. */
+    const val BALLOON_TEXT_SIZE_RATIO = 2.5f
+    /** A balloon that narrows to less than this share between two texts has a lobe for each. */
+    const val BALLOON_WAIST_RATIO = 0.6f
     /** Share of a balloon interior that may drift in tone before it is shading, not paper. */
     const val REGION_SHADED_FRACTION = 0.12f
     const val REGION_SHADED_DELTA = 0.045f

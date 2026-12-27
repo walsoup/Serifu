@@ -106,4 +106,83 @@ class SpeechBubbleClustererTest {
 
     private fun line(text: String, box: IntRect, angle: Float = 0f) =
         OcrLine(text, box, confidence = 0.95f, angleDeg = angle, language = "ja", symbolBoxes = emptyList())
+
+    /** Grey page with white areas outlined where [inside] says so, and hollow square glyphs down each column box. */
+    private fun balloonClusters(columns: List<IntRect>, inside: (Int, Int) -> Boolean): List<SpeechBubbleCluster> {
+        val size = 1200
+        val px = ByteArray(size * size) { i ->
+            val x = i % size
+            val y = i / size
+            val near = (-2..2).any { inside(x + it, y) || inside(x, y + it) }
+            (if (inside(x, y)) 255 else if (near) 20 else 180).toByte()
+        }
+        for (column in columns) {
+            for (y in column.top until column.bottom) {
+                for (x in column.left until column.right) {
+                    val row = (y - column.top) % 24
+                    val col = x - column.left
+                    if (row < 20 && (row < 3 || row >= 17 || col < 3 || col >= 17)) px[y * size + x] = 20
+                }
+            }
+        }
+        val full = LumaImage(size, size, px)
+        val quarter = LumaImage(size / 4, size / 4, ByteArray(size * size / 16) { i ->
+            var sum = 0
+            for (dy in 0..3) for (dx in 0..3) sum += full[i % (size / 4) * 4 + dx, i / (size / 4) * 4 + dy]
+            (sum / 16).toByte()
+        })
+        val rgb = object : RgbSampler {
+            override val width = size
+            override val height = size
+            override fun argb(x: Int, y: Int) = (0xFF shl 24) or (full[x, y] * 0x010101)
+        }
+        val lines = columns.map { line("あいうえおかきくけこ".take((it.height + 4) / 24), it, 90f) }
+        val balloons = BalloonText.find(lines, full, rgb)
+        assertEquals(1, balloons.size, "the columns should share one traced balloon")
+        val vision = VisionInputs(full, quarter, rgb, 1f, balloons)
+        return SpeechBubbleClusterer.clusterWithVision(lines, config.copy(frameWidth = size, frameHeight = size), vision).clusters
+    }
+
+    private fun column(left: Int, top: Int, glyphs: Int) = IntRect(left, top, left + 20, top + glyphs * 24 - 4)
+
+    private fun assertMasksApart(clusters: List<SpeechBubbleCluster>) {
+        val seen = HashSet<Pair<Int, Int>>()
+        for (cluster in clusters) {
+            val mask = checkNotNull(cluster.bubbleMask)
+            for (row in 0 until mask.height) {
+                val spans = mask.segmentsOf(row)
+                for (i in 0 until spans.size - 1 step 2) {
+                    for (x in spans[i]..spans[i + 1]) assertTrue(seen.add(x to row + mask.y0), "$x,$row is in two masks")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun textsInOppositeCornersOfOneBoxStayApart() {
+        val columns = listOf(column(420, 115, 8), column(390, 115, 8), column(150, 380, 4), column(120, 380, 4))
+        val clusters = balloonClusters(columns) { x, y -> x in 100 until 460 && y in 100 until 500 }
+        assertEquals(2, clusters.size, "${clusters.map { it.sourceText }}")
+        assertTrue(clusters.all { it.members.size == 2 })
+        assertMasksApart(clusters)
+    }
+
+    @Test
+    fun lobesOfAJoinedBalloonStayApart() {
+        fun oval(x: Int, y: Int, cx: Int, cy: Int) = (x - cx) * (x - cx) / 4900f + (y - cy) * (y - cy) / 8100f <= 1f
+        val columns = listOf(column(330, 180, 5), column(300, 180, 5), column(200, 180, 5), column(170, 180, 5))
+        val clusters = balloonClusters(columns) { x, y -> oval(x, y, 195, 240) || oval(x, y, 325, 240) }
+        assertEquals(2, clusters.size, "${clusters.map { it.sourceText }}")
+        assertTrue(clusters.all { it.members.size == 2 })
+        assertMasksApart(clusters)
+    }
+
+    @Test
+    fun staggeredAndShortColumnsOfOneBalloonStayTogether() {
+        val columns = listOf(column(250, 130, 2), column(220, 140, 7), column(190, 220, 3))
+        val clusters = balloonClusters(columns) { x, y ->
+            (x - 230) * (x - 230) / 8100f + (y - 220) * (y - 220) / 14400f <= 1f
+        }
+        assertEquals(1, clusters.size, "${clusters.map { it.sourceText }}")
+    }
 }

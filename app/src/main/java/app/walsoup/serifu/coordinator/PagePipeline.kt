@@ -11,6 +11,7 @@ import app.serifu.core.translate.EngineId
 import app.serifu.core.translate.PageTranslationRequest
 import app.serifu.core.translate.PageTranslationResult
 import app.serifu.core.translate.TranslationEngine
+import app.serifu.core.vision.BalloonText
 import app.serifu.core.vision.ClusterConfig
 import app.serifu.core.vision.ClusterOutcome
 import app.serifu.core.vision.InkCover
@@ -98,12 +99,22 @@ class PagePipeline(
         val frameHeight = frame.bitmap.height
         val effectiveDensity = (densityOverride ?: metrics.density).coerceAtLeast(0.5f)
         val clusterStarted = now()
+        val rgb = BitmapRgb(frame.bitmap)
+        val plan = BalloonText.plan(lines, frame.luma.full, settings.sourceLanguage, rgb)
         val grown = InkCover.grow(
-            lines,
+            plan.ready,
             frame.luma.full,
             extendColumns = VerticalRetileMath.isEligibleLanguage(settings.sourceLanguage),
         )
-        val retiled = retiler.retile(grown.lines, frame, settings.sourceLanguage, ocr, grown.extended)
+        val read = retiler.retile(
+            grown.lines + plan.blank,
+            frame,
+            settings.sourceLanguage,
+            ocr,
+            grown.extended,
+            plan.blank,
+        )
+        val retiled = BalloonText.settle(plan, read.take(grown.lines.size), read.drop(grown.lines.size))
         val config = ClusterConfig(
             source = settings.sourceLanguage,
             frameWidth = frameWidth,
@@ -115,8 +126,9 @@ class PagePipeline(
         val vision = VisionInputs(
             full = frame.luma.full,
             quarter = frame.luma.quarter,
-            rgb = BitmapRgb(frame.bitmap),
+            rgb = rgb,
             refUnit = Tuning.refUnit(frameWidth, frameHeight),
+            balloons = plan.balloons,
         )
         val outcome = SpeechBubbleClusterer.clusterWithVision(retiled, config, vision)
         val clusters = outcome.clusters

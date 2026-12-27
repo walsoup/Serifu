@@ -177,13 +177,13 @@ fun rememberBergamotUnsupportedTargets(
     return unsupported.orEmpty()
 }
 
+/** Shown only when the active engine needs attention or is downloading; nothing when it is ready. */
 @Composable
 fun ActiveModelStatusCard(
     settings: Settings,
     onOpenEngine: () -> Unit,
     onOpenLanguages: () -> Unit,
     modifier: Modifier = Modifier,
-    showReadyState: Boolean = true,
     resolvedRoute: ResolvedBergamotRoute? = null,
     /** When false the card reports state without rendering its own fix button. */
     showAction: Boolean = true,
@@ -191,6 +191,7 @@ fun ActiveModelStatusCard(
     val context = LocalContext.current
     val app = context.applicationContext as SerifuApp
     val downloadedCodes by LanguageModelManager.downloadedCodes.collectAsStateWithLifecycle()
+    val packsChecked by LanguageModelManager.packsChecked.collectAsStateWithLifecycle()
     val inProgressCodes by LanguageModelManager.inProgressCodes.collectAsStateWithLifecycle()
     val mlKitErrors by LanguageModelManager.errors.collectAsStateWithLifecycle()
 
@@ -215,7 +216,6 @@ fun ActiveModelStatusCard(
     val usingApiProgressive = active.kind == ActiveEngine.Kind.API_PROGRESSIVE
     val usingBergamot = active.usingBergamot
     val apiConfigured = active.apiConfigured
-    val readyColor = readyAccent()
 
     var pendingCellular by remember { mutableStateOf<PendingCellularDownload?>(null) }
     pendingCellular?.let { pending ->
@@ -271,22 +271,6 @@ fun ActiveModelStatusCard(
                         text = apiSetupCta(settings),
                         onClick = onOpenEngine,
                     )
-                }
-            }
-        } else if (showReadyState) {
-            val label = settings.aiModel.trim().ifEmpty { "API" }
-            StatusCardContainer(attention = false, modifier = modifier) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.model_api_ready, label),
-                        style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
-                        color = readyColor,
-                    )
-                    StatusBadge(text = stringResource(R.string.active_value))
                 }
             }
         }
@@ -377,49 +361,8 @@ fun ActiveModelStatusCard(
             return
         }
 
-        if (routeReady && route != null) {
-            if (showReadyState) {
-                val onDisk = app.bergamotModels.onDiskBytes(route)
-                StatusCardContainer(attention = false, modifier = modifier) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.model_status_ready_pair, sourceName, targetLabel),
-                                style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
-                                color = readyColor,
-                            )
-                            if (onDisk > 0L) {
-                                Text(
-                                    text = stringResource(R.string.lang_model_on_phone, bytesToMb(onDisk)),
-                                    style = Serifu.type.monoSmall,
-                                    color = Serifu.colors.textSecondary,
-                                )
-                            }
-                        }
-                        StatusBadge(text = stringResource(R.string.active_value))
-                    }
-                    StorageSummaryCaption(storageBergamotCount, storageBergamotBytes, storageMlKitCount, storageMlKitBytes)
-                }
-            }
-            return
-        }
-
-        if (routeState.loading) {
-            StatusCardContainer(attention = false, modifier = modifier) {
-                Text(
-                    text = stringResource(R.string.model_bergamot_resolving),
-                    style = Serifu.type.body,
-                    color = Serifu.colors.textSecondary,
-                )
-                Spacer(Modifier.height(8.dp))
-                SerifuProgressBar(progress = null)
-            }
-            return
-        }
+        // Stay quiet while the route resolves too, or a card would flash on every launch.
+        if (routeState.loading || (routeReady && route != null)) return
 
         if (!BergamotNative.available || route == null) {
             StatusCardContainer(attention = true, modifier = modifier) {
@@ -532,6 +475,7 @@ fun ActiveModelStatusCard(
     }
 
     if (missingMlKitCodes.isNotEmpty()) {
+        if (!packsChecked) return
         val totalMb = missingMlKitCodes.sumOf { code ->
             LanguageModelManager.ALL_PACKS.firstOrNull { it.code == code }?.sizeMb ?: 30
         }
@@ -591,24 +535,6 @@ fun ActiveModelStatusCard(
             }
         }
         return
-    }
-
-    if (showReadyState) {
-        val onDiskMb = bytesToMb(neededCodes.sumOf { code -> mlKitPackBytes(code, mlKitOnDisk) })
-        StatusCardContainer(attention = false, modifier = modifier) {
-            Text(
-                text = stringResource(R.string.model_status_ready_pair, sourceName, targetLabel),
-                style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
-                color = readyColor,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = stringResource(R.string.lang_model_on_phone, onDiskMb),
-                style = Serifu.type.monoSmall,
-                color = Serifu.colors.textSecondary,
-            )
-            StorageSummaryCaption(storageBergamotCount, storageBergamotBytes, storageMlKitCount, storageMlKitBytes)
-        }
     }
 }
 
@@ -716,9 +642,6 @@ private fun progressLabel(downloadedBytes: Long, totalBytes: Long): String {
     val pct = ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
     return stringResource(R.string.home_progress_bytes, downMb, totalMb, pct)
 }
-
-@Composable
-private fun readyAccent(): Color = Serifu.colors.positive
 
 @Composable
 private fun CompactCancelButton(onClick: () -> Unit) {

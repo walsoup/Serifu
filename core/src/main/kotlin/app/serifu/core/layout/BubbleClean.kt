@@ -188,7 +188,7 @@ object BubbleClean {
 
         for (row in 0 until mask.height) {
             val yTop = (mask.y0 + row) * mask.scale.toFloat()
-            val overlapsY = yTop + mask.scale >= coverBox.top && yTop <= coverBox.bottom
+            val overlapsY = !isExact(mask) && yTop + mask.scale >= coverBox.top && yTop <= coverBox.bottom
             val segs = mask.segmentsOf(row)
             val rowSpans = ArrayList<Pair<Float, Float>>(max(1, segs.size / 2))
             var s = 0
@@ -262,7 +262,7 @@ object BubbleClean {
         val result = finished.mapNotNull { contourOf(it, coverBox, cap, half, inset) }.toMutableList()
         // Guarantee the source coverBox itself is always covered even if bold ink
         // split the flood around it.
-        if (!coverBox.isEmpty && result.none { it.contains(coverBox.centerX.toFloat(), coverBox.centerY.toFloat()) }) {
+        if (!isExact(mask) && !coverBox.isEmpty && result.none { it.contains(coverBox.centerX.toFloat(), coverBox.centerY.toFloat()) }) {
             val l = coverBox.left.toFloat()
             val t = coverBox.top.toFloat()
             val r = coverBox.right.toFloat()

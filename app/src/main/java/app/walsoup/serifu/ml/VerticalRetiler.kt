@@ -11,15 +11,15 @@ import app.serifu.core.image.LumaImage
 import app.serifu.core.model.SourceLanguage
 import app.serifu.core.vision.OcrLine
 import app.serifu.core.vision.VerticalRetileMath
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * Vertical re-tiling quality pass (plan.md 10.4.1): ML Kit's vertical
  * Japanese/Chinese recognition is the weakest link. Low-confidence or
  * count-mismatched vertical columns are split into glyph cells, laid out
- * as horizontal strips with quiet margins, and re-OCR'd in a single mosaic
- * call. The better reading wins.
+ * as horizontal strips with quiet margins, and re-OCR'd in as few mosaics as
+ * fit the OCR size limit. The better reading wins. Columns ML Kit never read as such come in as
+ * `blank` lines and take whatever this pass reads, with its real confidence.
  */
 class VerticalRetiler {
     suspend fun retile(
@@ -28,45 +28,68 @@ class VerticalRetiler {
         source: SourceLanguage,
         ocr: OcrEngine,
         extended: List<OcrLine> = emptyList(),
+        blank: List<OcrLine> = emptyList(),
+    ): List<OcrLine> = retile(lines, frame.bitmap, frame.luma.full, source, extended, blank, ocr::recognize)
+
+    internal suspend fun retile(
+        lines: List<OcrLine>,
+        bitmap: Bitmap,
+        full: LumaImage,
+        source: SourceLanguage,
+        extended: List<OcrLine>,
+        blank: List<OcrLine>,
+        recognize: suspend (Bitmap, SourceLanguage) -> List<OcrLine>,
     ): List<OcrLine> {
         if (!VerticalRetileMath.isEligibleLanguage(source) || lines.isEmpty()) return lines
         fun grew(line: OcrLine) = extended.any { it === line }
-        val candidates = lines.filter { VerticalRetileMath.needsRetile(it) || grew(it) }
+        fun isBlank(line: OcrLine) = blank.any { it === line }
+        val candidates = lines.filter { VerticalRetileMath.needsRetile(it) || grew(it) || isBlank(it) }
         if (candidates.isEmpty()) return lines
         val strips = ArrayList<PlacedStrip>()
         try {
             for (line in candidates) {
-                val strip = buildStrip(line, frame.bitmap, frame.luma.full) ?: continue
+                val strip = buildStrip(line, bitmap, full) ?: continue
                 strips.add(strip)
             }
             if (strips.isEmpty()) return lines
-            val mosaic = buildMosaic(strips)
-            try {
-                val reOcred = ocr.recognize(mosaic.bitmap, source)
-                val improved = assignToStrips(reOcred, strips, mosaic.tops)
-                if (improved.all { it == null }) return lines
-                val byCandidate = strips.zip(improved).toMap()
-                return lines.map { line ->
-                    // Identity: two structurally equal lines must not share a strip.
-                    val strip = strips.firstOrNull { it.candidate === line }
-                    val scored = strip?.let { byCandidate[it] }
-                    if (scored != null &&
-                        (
-                            VerticalRetileMath.shouldAccept(line, scored.text, scored.confidence) ||
-                                (grew(line) && VerticalRetileMath.shouldAcceptExtension(line, scored.text, scored.confidence))
-                            )
-                    ) {
-                        line.copy(
-                            text = scored.text,
-                            confidence = scored.confidence,
-                            symbolBoxes = emptyList(),
-                        )
-                    } else {
-                        line
-                    }
+            val improved = arrayOfNulls<Scored>(strips.size)
+            val batches = VerticalRetileMath.mosaicBatches(
+                strips.map { it.bitmap.width },
+                strips.map { it.bitmap.height },
+                Tuning.OCR_LONG_SIDE_MAX_PX,
+            )
+            for (batch in batches) {
+                val part = batch.map { strips[it] }
+                val mosaic = buildMosaic(part)
+                try {
+                    val reOcred = recognize(mosaic.bitmap, source)
+                    assignToStrips(reOcred, part, mosaic.tops).forEachIndexed { i, scored -> improved[batch[i]] = scored }
+                } finally {
+                    mosaic.bitmap.recycle()
                 }
-            } finally {
-                mosaic.bitmap.recycle()
+            }
+            if (improved.all { it == null }) return lines
+            return lines.map { line ->
+                // Identity: two structurally equal lines must not share a strip.
+                val strip = strips.indexOfFirst { it.candidate === line }
+                val scored = improved.getOrNull(strip)
+                if (scored != null && isBlank(line)) {
+                    // Weak scores are kept as they are: BalloonText.settle weighs them against the first reading.
+                    line.copy(text = scored.text, confidence = scored.confidence)
+                } else if (scored != null &&
+                    (
+                        VerticalRetileMath.shouldAccept(line, scored.text, scored.confidence) ||
+                            (grew(line) && VerticalRetileMath.shouldAcceptExtension(line, scored.text, scored.confidence))
+                        )
+                ) {
+                    line.copy(
+                        text = scored.text,
+                        confidence = scored.confidence,
+                        symbolBoxes = emptyList(),
+                    )
+                } else {
+                    line
+                }
             }
         } finally {
             for (strip in strips) {
@@ -91,9 +114,13 @@ class VerticalRetiler {
         val box = line.box.intersect(IntRect(0, 0, bitmap.width, bitmap.height))
         if (box.isEmpty || box.width <= 0 || box.height <= 0) return null
         val bg = VerticalRetileMath.backgroundLevel(full, box)
-        val cells = VerticalRetileMath.projectionCells(full, box, charSize, bg)
-            ?: VerticalRetileMath.fixedCells(box, charSize)
-        if (cells.size < 2) return null
+        val cells = if (line.text.isEmpty()) {
+            VerticalRetileMath.blankCells(full, box, charSize, bg)
+        } else {
+            VerticalRetileMath.projectionCells(full, box, charSize, bg)
+                ?: VerticalRetileMath.fixedCells(box, charSize)
+        }
+        if (cells.isEmpty() || (cells.size < 2 && line.text.isNotEmpty())) return null
         val rawMaxH = cells.maxOf { it.height }.coerceAtLeast(1)
         val upscale = if (rawMaxH < Tuning.VERTICAL_RETILE_MIN_STRIP_HEIGHT_PX) {
             (Tuning.VERTICAL_RETILE_MIN_STRIP_HEIGHT_PX.toFloat() / rawMaxH).coerceAtMost(2f)
@@ -127,7 +154,7 @@ class VerticalRetiler {
 
     private fun buildMosaic(strips: List<PlacedStrip>): Mosaic {
         val maxH = strips.maxOf { it.bitmap.height }.coerceAtLeast(1)
-        val gap = max(32, maxH / 2)
+        val gap = VerticalRetileMath.mosaicGap(maxH)
         val width = strips.maxOf { it.bitmap.width }.coerceAtLeast(1)
         val tops = ArrayList<Int>(strips.size)
         var height = 0

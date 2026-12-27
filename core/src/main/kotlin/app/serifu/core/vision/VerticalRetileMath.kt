@@ -5,6 +5,7 @@ import app.serifu.core.geometry.IntRect
 import app.serifu.core.image.LumaImage
 import app.serifu.core.model.SourceLanguage
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -165,8 +166,62 @@ object VerticalRetileMath {
         }
         if (runTop >= 0) cells.add(IntRect(box.left, box.top + runTop, box.right, box.bottom))
         val minH = (charSize * 0.3f).roundToInt().coerceAtLeast(1)
-        val kept = cells.filter { it.height >= minH }
+        val kept = joinStrokes(cells, charSize).filter { it.height >= minH }
         return if (kept.size >= 2) kept else null
+    }
+
+    /** Rejoins the stacked strokes of one glyph (こ, う, 二, ！) that the projection pulled apart. */
+    private fun joinStrokes(cells: List<IntRect>, charSize: Float): List<IntRect> {
+        val out = ArrayList<IntRect>()
+        for (cell in cells) {
+            val last = out.lastOrNull()
+            if (last != null && cell.top - last.bottom <= charSize * 0.35f && cell.bottom - last.top <= charSize * 1.05f) {
+                out[out.lastIndex] = last.union(cell)
+            } else {
+                out.add(cell)
+            }
+        }
+        return out
+    }
+
+    /**
+     * Glyph cells of a column no text is known for. Slices of the same height, as
+     * many as fit the box, so a lone glyph stays whole.
+     */
+    fun blankCells(full: LumaImage, box: IntRect, charSize: Float, bgLuma: Int): List<IntRect> {
+        projectionCells(full, box, charSize, bgLuma)?.let { return it }
+        val count = (box.height / charSize.coerceAtLeast(1f)).roundToInt().coerceAtLeast(1)
+        return List(count) { i ->
+            IntRect(box.left, box.top + box.height * i / count, box.right, box.top + box.height * (i + 1) / count)
+        }
+    }
+
+    fun mosaicGap(maxStripHeight: Int): Int = max(32, maxStripHeight / 2)
+
+    /**
+     * Splits strips, given by [widths] and [heights], into groups that stack into
+     * a mosaic no larger than [maxSide], past which OCR would shrink it again.
+     * A strip too large on its own gets its own group.
+     */
+    fun mosaicBatches(widths: List<Int>, heights: List<Int>, maxSide: Int): List<List<Int>> {
+        val out = ArrayList<ArrayList<Int>>()
+        var sum = 0
+        var tallest = 0
+        for (i in heights.indices) {
+            val batch = out.lastOrNull()
+            val fits = batch != null && widths[i] <= maxSide && widths[batch.last()] <= maxSide &&
+                sum + heights[i] + mosaicGap(max(tallest, heights[i])) * batch.size <= maxSide
+            if (batch != null && fits) {
+                batch.add(i)
+                sum += heights[i]
+                tallest = max(tallest, heights[i])
+            } else {
+                out.add(arrayListOf(i))
+                sum = heights[i]
+                tallest = heights[i]
+            }
+        }
+        return out
     }
 
     fun fixedCells(box: IntRect, charSize: Float): List<IntRect> {

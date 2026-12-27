@@ -5,6 +5,7 @@ import app.serifu.core.geometry.IntRect
 import app.serifu.core.geometry.RectMath
 import app.serifu.core.image.LumaImage
 import app.serifu.core.image.RgbSampler
+import app.serifu.core.image.RowSpans
 import app.serifu.core.model.BubbleKind
 import app.serifu.core.model.SourceLanguage
 import kotlin.math.max
@@ -26,6 +27,8 @@ data class VisionInputs(
     val quarter: LumaImage,
     val rgb: RgbSampler,
     val refUnit: Float,
+    /** Balloons traced beforehand; text in the same one belongs together. */
+    val balloons: List<BalloonText.Balloon> = emptyList(),
 )
 
 data class ClusterOutcome(
@@ -89,10 +92,16 @@ object SpeechBubbleClusterer {
         val members = furigana.kept
         val unionFind = UnionFind(members.size)
         val walls = ArrayList<Pair<IntRect, IntRect>>()
+        val home = members.map { BalloonText.indexOf(vision.balloons, it.line.box) }
         for (left in members.indices) {
             for (right in left + 1 until members.size) {
                 val a = members[left]
                 val b = members[right]
+                if (home[left] != home[right]) continue
+                if (home[left] >= 0) {
+                    if (sameSpeech(a, b, vision.balloons[home[left]].mask)) unionFind.union(left, right)
+                    continue
+                }
                 if (!mergesBasic(a, b)) continue
                 val orientation = pairOrientation(a, b)
                 if (InkWallDetector.hasWall(a.line.box, b.line.box, orientation, vision.full, vision.refUnit)) {
@@ -110,8 +119,10 @@ object SpeechBubbleClusterer {
             return ClusterOutcome(emptyList(), walls, furigana.dropped.map { it.line })
         }
         val medianChar = prelim.map { it.charSizePx }.sorted().let { it[it.size / 2] }
-        val enriched = prelim.map { part ->
-            enrich(part, config, vision, medianChar)
+        val homes = prelim.map { BalloonText.indexOf(vision.balloons, it.members.first().box) }
+        val enriched = prelim.mapIndexed { i, part ->
+            val sharing = prelim.indices.filter { homes[i] >= 0 && homes[it] == homes[i] }
+            enrich(part, config, vision, medianChar, sharing.map { prelim[it].coverRect }, sharing.indexOf(i))
         }
         val merged = if (enriched.size <= 1) {
             enriched
@@ -200,8 +211,19 @@ object SpeechBubbleClusterer {
         config: ClusterConfig,
         vision: VisionInputs,
         medianChar: Float,
+        /** Cover boxes of all texts in the same balloon, this one at [place]. */
+        sharing: List<IntRect> = emptyList(),
+        place: Int = 0,
     ): SpeechBubbleCluster {
-        val region = BubbleRegionEstimator.estimate(
+        val balloon = vision.balloons.getOrNull(BalloonText.indexOf(vision.balloons, part.members.first().box))
+        val region = balloon?.let {
+            BubbleRegionEstimator.ofBalloon(
+                if (sharing.size > 1) shareOf(it.mask, sharing, place) else it.mask,
+                part.unionRect,
+                config.patchPadPx,
+                IntRect(0, 0, config.frameWidth, config.frameHeight),
+            )
+        } ?: BubbleRegionEstimator.estimate(
             quarter = vision.quarter,
             unionRect = part.unionRect,
             charSizePx = part.charSizePx,
@@ -314,6 +336,84 @@ object SpeechBubbleClusterer {
         return closeEnough(left, right, large)
     }
 
+    /** Whether two lines in the same balloon belong to one text. Looser than [mergesBasic]: columns may be staggered. */
+    private fun sameSpeech(left: FilteredLine, right: FilteredLine, mask: RowSpans): Boolean {
+        val a = left.line.box
+        val b = right.line.box
+        val small = min(glyphOf(left), glyphOf(right)).toFloat()
+        val large = max(glyphOf(left), glyphOf(right)).toFloat()
+        if (small <= 0f || large / small > Tuning.BALLOON_TEXT_SIZE_RATIO) return false
+        val dx = RectMath.gapX(a, b).toFloat()
+        val dy = RectMath.gapY(a, b).toFloat()
+        if (sqrt(dx * dx + dy * dy) > Tuning.BALLOON_TEXT_REACH * large) return false
+        return !hasWaist(mask, a, b)
+    }
+
+    /** One character's size. A lone 一 is thin, so single characters go by their long side. */
+    private fun glyphOf(line: FilteredLine): Int {
+        val box = line.line.box
+        return if (line.orientation == Orientation.UNKNOWN) max(box.width, box.height) else InkCover.glyphSize(box, line.line.text)
+    }
+
+    /** True when the balloon narrows between [a] and [b], as it does between two lobes. */
+    private fun hasWaist(mask: RowSpans, a: IntRect, b: IntRect): Boolean {
+        fun widthAt(y: Int): Int {
+            val row = y - mask.y0
+            if (row !in 0 until mask.height) return 0
+            val spans = mask.segmentsOf(row)
+            var sum = 0
+            for (i in 0 until spans.size - 1 step 2) sum += spans[i + 1] - spans[i] + 1
+            return sum
+        }
+        fun heightAt(x: Int): Int = (0 until mask.height).count { row ->
+            val spans = mask.segmentsOf(row)
+            (0 until spans.size - 1 step 2).any { x in spans[it]..spans[it + 1] }
+        }
+        fun narrows(from: IntRange, gap: IntRange, to: IntRange, size: (Int) -> Int): Boolean {
+            if (gap.isEmpty()) return false
+            val ends = min(from.maxOfOrNull(size) ?: 0, to.maxOfOrNull(size) ?: 0)
+            return gap.minOf(size) < ends * Tuning.BALLOON_WAIST_RATIO
+        }
+        val (top, bottom) = if (a.top <= b.top) a to b else b to a
+        val (first, last) = if (a.left <= b.left) a to b else b to a
+        return narrows(top.top until top.bottom, top.bottom until bottom.top, bottom.top until bottom.bottom, ::widthAt) ||
+            narrows(first.left until first.right, first.right until last.left, last.left until last.right, ::heightAt)
+    }
+
+    /** The part of a balloon nearer to the text at [place] than to the [texts] it shares the balloon with. */
+    private fun shareOf(mask: RowSpans, texts: List<IntRect>, place: Int): RowSpans {
+        fun distance(box: IntRect, x: Int, y: Int): Long {
+            val dx = max(0, max(box.left - x, x - box.right + 1)).toLong()
+            val dy = max(0, max(box.top - y, y - box.bottom + 1)).toLong()
+            return dx * dx + dy * dy
+        }
+        val minX = IntArray(mask.height) { -1 }
+        val maxX = IntArray(mask.height) { -1 }
+        val segments = Array(mask.height) { row ->
+            val y = mask.y0 + row
+            val spans = mask.segmentsOf(row)
+            val found = ArrayList<Int>(4)
+            for (i in 0 until spans.size - 1 step 2) {
+                var start = -1
+                for (x in spans[i]..spans[i + 1] + 1) {
+                    val mine = x <= spans[i + 1] && texts.indices.minBy { distance(texts[it], x, y) } == place
+                    if (mine && start < 0) start = x
+                    if (!mine && start >= 0) {
+                        found.add(start)
+                        found.add(x - 1)
+                        start = -1
+                    }
+                }
+            }
+            if (found.isNotEmpty()) {
+                minX[row] = found.first()
+                maxX[row] = found.last()
+            }
+            found.toIntArray()
+        }
+        return RowSpans(mask.x0, mask.y0, mask.width, mask.height, minX, maxX, mask.scale, segments)
+    }
+
     private fun pairOrientation(left: FilteredLine, right: FilteredLine): Orientation = when {
         left.orientation == right.orientation -> left.orientation
         left.orientation == Orientation.UNKNOWN -> right.orientation
@@ -349,6 +449,11 @@ object SpeechBubbleClusterer {
     }
 
     private fun sharesBubble(a: SpeechBubbleCluster, b: SpeechBubbleCluster, vision: VisionInputs): Boolean {
+        if (vision.balloons.isNotEmpty()) {
+            // Texts in one traced balloon that got this far apart were kept apart on purpose.
+            val home = BalloonText.indexOf(vision.balloons, a.members.first().box)
+            if (home >= 0 || home != BalloonText.indexOf(vision.balloons, b.members.first().box)) return false
+        }
         // Never fuse distinct bubble classes like CAPTION + DIALOGUE or SFX without masks.
         if (a.kind != b.kind) {
             if (a.kind == BubbleKind.CAPTION || b.kind == BubbleKind.CAPTION) return false
