@@ -186,6 +186,10 @@ object BubbleRegionEstimator {
         return RegionResult(mask, lettering, patch, leaked = false)
     }
 
+    /** The region of a balloon that was already traced at full resolution. */
+    fun ofBalloon(mask: RowSpans, unionRect: IntRect, padPx: Int, frame: IntRect): RegionResult? =
+        snugResult(mask, unionRect, padPx, frame)
+
     private fun snugResult(mask: RowSpans, unionRect: IntRect, padPx: Int, frame: IntRect): RegionResult? {
         val box = mask.boundingBox() ?: return null
         val bound = IntRect(mask.x0, mask.y0, mask.x0 + mask.width, mask.y0 + mask.height)

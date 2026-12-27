@@ -32,22 +32,7 @@ object LineFilter {
             val box = line.box
             if (min(box.width, box.height).toFloat() < minSize) return@mapNotNull null
             val text = line.text.trim()
-            if (text.isEmpty() || punctuationOnly.matches(text)) return@mapNotNull null
-            // A recognizer with no confidence score reports 0 for every line. Dropping those would erase the page.
-            if (line.confidence > 0f && line.confidence < Tuning.LINE_MIN_CONFIDENCE) return@mapNotNull null
-            val cjkCount = hasCjk.findAll(text).count()
-            if (skipLatin) {
-                val folded = foldFullwidth(text)
-                val latinCount = hasLatinAlnum.findAll(folded).count()
-                val letterCount = cjkCount + latinCount
-                // Compare CJK share against actual letters/digits rather than total length so
-                // punctuation and prolonged-sound marks (e.g. "何……!?", "えーーーー") are never dropped.
-                if (latinOnly.matches(folded) || cjkCount == 0 ||
-                    (letterCount >= 4 && cjkCount.toFloat() / letterCount < 0.25f)
-                ) {
-                    return@mapNotNull null
-                }
-            }
+            if (!isLettering(text, skipLatin) || !isConfident(line)) return@mapNotNull null
             if (pill != null && !pill.isEmpty && overlapsPill(box, pill)) return@mapNotNull null
             val orientation = orientationOf(line)
             FilteredLine(
@@ -58,6 +43,25 @@ object LineFilter {
             )
         }
     }
+
+    /** False for blank and punctuation-only text and, with [skipLatin], for text without CJK in it. */
+    fun isLettering(raw: String, skipLatin: Boolean): Boolean {
+        val text = raw.trim()
+        if (text.isEmpty() || punctuationOnly.matches(text)) return false
+        if (!skipLatin) return true
+        val cjkCount = hasCjk.findAll(text).count()
+        val folded = foldFullwidth(text)
+        val latinCount = hasLatinAlnum.findAll(folded).count()
+        val letterCount = cjkCount + latinCount
+        // Compare CJK share against actual letters/digits rather than total length so
+        // punctuation and prolonged-sound marks (e.g. "何……!?", "えーーーー") are never dropped.
+        return !latinOnly.matches(folded) && cjkCount > 0 &&
+            (letterCount < 4 || cjkCount.toFloat() / letterCount >= 0.25f)
+    }
+
+    /** A recognizer with no confidence score reports 0 for every line. Dropping those would erase the page. */
+    fun isConfident(line: OcrLine): Boolean =
+        line.confidence <= 0f || line.confidence >= Tuning.LINE_MIN_CONFIDENCE
 
     /**
      * Drops text that sits in the status or navigation bar: the clock and icons

@@ -109,7 +109,7 @@ object SnugBalloon {
      * Lower convex envelope of [value] over the ascending [rows], sampled at
      * every row between the first and the last of them.
      */
-    private fun envelope(rows: List<Int>, value: (Int) -> Float): FloatArray {
+    internal fun envelope(rows: List<Int>, value: (Int) -> Float): FloatArray {
         val hull = ArrayList<Int>()
         for (row in rows) {
             while (hull.size >= 2) {
