@@ -87,6 +87,11 @@ object LanguageModelManager {
     private val _downloadedCodes = MutableStateFlow<Set<String>>(emptySet())
     val downloadedCodes: StateFlow<Set<String>> = _downloadedCodes.asStateFlow()
 
+    private val _packsChecked = MutableStateFlow(false)
+
+    /** False until a look at the disk has succeeded; an empty [downloadedCodes] means nothing before that. */
+    val packsChecked: StateFlow<Boolean> = _packsChecked.asStateFlow()
+
     private val _inProgressCodes = MutableStateFlow<Set<String>>(emptySet())
     val inProgressCodes: StateFlow<Set<String>> = _inProgressCodes.asStateFlow()
 
@@ -180,6 +185,7 @@ object LanguageModelManager {
         try {
             val codes = probeDownloaded() ?: return
             _downloadedCodes.value = codes
+            _packsChecked.value = true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -253,6 +259,7 @@ object LanguageModelManager {
         _inProgressCodes.value = emptySet()
         _errors.value = emptyMap()
         _downloadedCodes.value = emptySet()
+        _packsChecked.value = false
         downloadTimeoutMs = Tuning.MLKIT_PACK_DOWNLOAD_TIMEOUT_MS
         recoveryDelayMs = RECOVERY_DELAY_MS
         recoveriesScheduled = 0

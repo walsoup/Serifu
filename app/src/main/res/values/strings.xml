@@ -319,8 +319,6 @@
     <string name="download_retry">Retry</string>
     <string name="download_cancel">Cancel</string>
 
-    <string name="model_status_ready">Ready offline</string>
-    <string name="model_status_ready_pair">Ready offline · %1$s → %2$s</string>
     <string name="model_status_needed">Offline pack needed</string>
     <string name="model_status_needed_detail">%1$s → %2$s needs ~%3$d MB to translate offline.</string>
     <string name="model_status_downloading">Downloading %1$s…</string>
@@ -331,10 +329,8 @@
     <string name="model_download_now">Download now (~%1$d MB)</string>
     <string name="model_download_pack">Download pack (~%1$d MB)</string>
     <string name="model_bergamot_missing_short">Model not downloaded · using ML Kit</string>
-    <string name="model_bergamot_resolving">Checking available Bergamot models…</string>
     <string name="model_api_unconfigured">API not configured</string>
     <string name="model_api_unconfigured_detail">Add an API key or local endpoint to translate.</string>
-    <string name="model_api_ready">Ready · %1$s</string>
     <string name="model_error_title">Download failed</string>
     <string name="pack_error_generic">Download failed. Check your connection and try again.</string>
     <string name="pack_error_wifi">Waiting for unmetered Wi-Fi or Ethernet. Connect, or use mobile data for this download.</string>

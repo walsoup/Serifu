@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -15,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import java.io.File
 import org.junit.Before
 import org.junit.Test
@@ -178,5 +180,28 @@ class LanguageModelManagerTest {
             Shadows.shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         }
         shadow.setNetworkCapabilities(network, caps)
+    }
+
+    @Test
+    fun packsCountAsCheckedOnlyAfterALookThatWorked() = runBlocking {
+        LanguageModelManager.probeDownloaded = { null }
+        LanguageModelManager.refreshDownloaded()
+        assertFalse(LanguageModelManager.packsChecked.value)
+
+        LanguageModelManager.probeDownloaded = { throw IllegalStateException("no disk") }
+        LanguageModelManager.refreshDownloaded()
+        assertFalse(LanguageModelManager.packsChecked.value)
+
+        LanguageModelManager.probeDownloaded = { throw CancellationException("left the screen") }
+        try {
+            LanguageModelManager.refreshDownloaded()
+            fail("cancellation must get through")
+        } catch (_: CancellationException) {
+        }
+        assertFalse(LanguageModelManager.packsChecked.value)
+
+        LanguageModelManager.probeDownloaded = { emptySet() }
+        LanguageModelManager.refreshDownloaded()
+        assertTrue(LanguageModelManager.packsChecked.value)
     }
 }
