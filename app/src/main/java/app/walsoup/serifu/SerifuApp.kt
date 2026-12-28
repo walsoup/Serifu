@@ -1,6 +1,7 @@
 package app.walsoup.serifu
 
 import android.app.Application
+import app.walsoup.serifu.book.BookImport
 import app.walsoup.serifu.debug.PipelineTimings
 import app.walsoup.serifu.ml.BergamotModelManager
 import app.walsoup.serifu.service.EventRouter
@@ -28,6 +29,7 @@ class SerifuApp : Application() {
     val readerPresence = MutableStateFlow(EventRouter.State())
     val pipelineTimings = MutableStateFlow(PipelineTimings())
     val isServiceActive = MutableStateFlow(false)
+    val bookImport = BookImport(appScope)
 
     override fun onCreate() {
         super.onCreate()

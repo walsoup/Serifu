@@ -33,6 +33,8 @@ import app.walsoup.serifu.overlay.LetteringRenderer
 import app.walsoup.serifu.overlay.RenderPagePainter
 import app.walsoup.serifu.ml.NetworkStatus
 import app.walsoup.serifu.settings.Settings
+import app.walsoup.serifu.ui.MainActivity
+import app.walsoup.serifu.ui.nav.Routes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -342,7 +344,22 @@ class BookTranslationService : Service() {
             cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val openLibrary = Intent(this, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_NAV_ROUTE, Routes.Book)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            2,
+            openLibrary,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentIntent(openPending)
             .setSmallIcon(R.drawable.ic_stat_serifu)
             .setContentTitle(getString(R.string.book_notif_title))
             .setContentText(text)

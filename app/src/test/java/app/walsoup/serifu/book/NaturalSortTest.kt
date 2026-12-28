@@ -23,4 +23,22 @@ class NaturalSortTest {
             sorted,
         )
     }
+
+    @Test
+    fun `reads full-width digits as numbers`() {
+        val input = listOf("第１０話.jpg", "第3話.jpg", "第２話.jpg", "第０１話.jpg")
+        assertEquals(
+            listOf("第０１話.jpg", "第２話.jpg", "第3話.jpg", "第１０話.jpg"),
+            input.sortedWith(NaturalSort),
+        )
+    }
+
+    @Test
+    fun `zero padding does not outrank the page number`() {
+        val input = listOf("ch1_p3.jpg", "ch01_p2.jpg", "ch1_p1.jpg", "ch01_p1.jpg")
+        assertEquals(
+            listOf("ch1_p1.jpg", "ch01_p1.jpg", "ch01_p2.jpg", "ch1_p3.jpg"),
+            input.sortedWith(NaturalSort),
+        )
+    }
 }

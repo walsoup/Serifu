@@ -21,7 +21,10 @@
     <string name="book_delete_title">Delete book?</string>
     <string name="book_delete_body">This removes %1$s and its translated pages from Serifu.</string>
     <string name="book_status_running">Translating · %1$d/%2$d</string>
-    <string name="book_status_done">%1$d pages</string>
+    <plurals name="book_status_done">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
     <string name="book_status_paused">%1$d/%2$d · Paused</string>
     <string name="book_status_failed">%1$d/%2$d · Failed</string>
     <string name="book_notif_channel_name">Book translation</string>
@@ -36,6 +39,15 @@
     <string name="book_notif_progress">Translating %1$s · %2$d/%3$d</string>
     <string name="book_reader_tap_hint">Tap a page to toggle original</string>
     <string name="book_reader_original_badge">Original</string>
+    <string name="book_reader_pending_badge">Not translated yet</string>
+    <string name="book_reader_page">Page %1$d of %2$d</string>
+    <string name="book_reader_page_unreadable">This page couldn’t be opened.</string>
+    <string name="book_reader_show_original">Show original</string>
+    <string name="book_reader_show_translation">Show translation</string>
     <string name="book_export_done">Saved CBZ</string>
-    <string name="book_gallery_done">Saved %1$d pages to Pictures/Serifu</string>
+    <string name="book_export_partial">Saved CBZ with %1$d of %2$d pages</string>
+    <plurals name="book_gallery_done">
+        <item quantity="one">Saved %1$d page to Pictures/Serifu</item>
+        <item quantity="other">Saved %1$d pages to Pictures/Serifu</item>
+    </plurals>
 </resources>

@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import java.io.File
@@ -15,26 +16,39 @@ import java.util.Locale
  * Exports translated book pages to a CBZ archive or to the device gallery.
  */
 object BookExporter {
+    /** Writes the finished pages to [destUri]. Returns how many; 0 means nothing was saved. */
     fun exportCbz(
         context: Context,
         job: BookJob,
         store: BookJobStore,
         destUri: Uri,
-    ): Boolean {
-        val outDir = store.outDir(job.id)
-        val files = job.pageNames.mapNotNull { name ->
-            File(outDir, name).takeIf { it.exists() }
-        }
-        if (files.isEmpty()) return false
-        return try {
+    ): Int {
+        val files = finishedPages(job, store).map { it.value }
+        if (files.isEmpty()) return 0
+        val output = try {
             // "wt": a plain "w" leaves the tail of a longer file when overwriting one.
-            val output = context.contentResolver.openOutputStream(destUri, "wt") ?: return false
+            context.contentResolver.openOutputStream(destUri, "wt")
+        } catch (e: Exception) {
+            Log.w(TAG, "CBZ export could not open its file", e)
+            null
+        } ?: return 0
+        return try {
             output.use { CbzCodec.writeCbz(files, it) }
-            true
+            files.size
         } catch (e: Exception) {
             Log.w(TAG, "CBZ export failed", e)
-            false
+            // The picker already made the file. Half an archive would look like a saved book.
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, destUri) }
+            0
         }
+    }
+
+    /** Translated pages with their place in the book, leaving out one that is still being written. */
+    private fun finishedPages(job: BookJob, store: BookJobStore): List<IndexedValue<File>> {
+        val outDir = store.outDir(job.id)
+        return job.pageNames
+            .mapIndexed { index, name -> IndexedValue(index, File(outDir, name)) }
+            .filter { it.index in job.completedPages && it.value.exists() }
     }
 
     fun saveToGallery(
@@ -42,13 +56,10 @@ object BookExporter {
         job: BookJob,
         store: BookJobStore,
     ): Int {
-        val outDir = store.outDir(job.id)
         val folder = sanitizeFolderName(job.title)
         val resolver = context.contentResolver
         var saved = 0
-        job.pageNames.forEachIndexed { index, name ->
-            val file = File(outDir, name)
-            if (!file.exists()) return@forEachIndexed
+        for ((index, file) in finishedPages(job, store)) {
             val ext = CbzCodec.exportExtension(file)
             val mime = when (ext) {
                 "png" -> "image/png"
@@ -71,7 +82,7 @@ object BookExporter {
             } catch (e: Exception) {
                 Log.w(TAG, "Gallery insert failed", e)
                 null
-            } ?: return@forEachIndexed
+            } ?: continue
             try {
                 val out = resolver.openOutputStream(itemUri) ?: throw IOException("No stream for $itemUri")
                 out.use { file.inputStream().use { input -> input.copyTo(it) } }

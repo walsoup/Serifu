@@ -3,6 +3,7 @@ package app.walsoup.serifu.ui.book
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -17,12 +18,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,14 +34,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.walsoup.serifu.R
+import app.walsoup.serifu.SerifuApp
 import app.walsoup.serifu.book.BookIngestor
 import app.walsoup.serifu.book.BookJob
 import app.walsoup.serifu.book.BookJobStatus
@@ -60,6 +65,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private val ARCHIVE_TYPES = arrayOf(
+    "application/zip",
+    "application/vnd.comicbook+zip",
+    "application/x-cbz",
+    "application/octet-stream",
+    "application/pdf",
+)
+
 @Composable
 fun BookLibraryScreen(
     onBack: () -> Unit,
@@ -74,17 +87,27 @@ private fun BookLibraryContent(
     onOpenBook: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val app = context.applicationContext as SerifuApp
     val c = Serifu.colors
     val t = Serifu.type
     val scope = rememberCoroutineScope()
     val store = remember(context) { BookJobStore(File(context.filesDir, "books")) }
     val runningJobId by BookTranslationService.runningJobId.collectAsStateWithLifecycle()
 
-    var jobs by remember { mutableStateOf<List<BookJob>>(emptyList()) }
+    // Null until the first read, so a full library does not start out as "No books yet".
+    var jobs by remember { mutableStateOf<List<BookJob>?>(null) }
     var deleteTarget by remember { mutableStateOf<BookJob?>(null) }
 
-    var importing by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<Int?>(null) }
+    val importState by app.bookImport.state.collectAsStateWithLifecycle()
+    val importing = importState.running
+    val notice = importState.notice
+    // A notice has done its job once the library is left. Turning the phone is not leaving.
+    val activity = LocalActivity.current
+    DisposableEffect(app, activity) {
+        onDispose {
+            if (activity?.isChangingConfigurations != true) app.bookImport.clearNotice()
+        }
+    }
 
     suspend fun reload() {
         jobs = withContext(Dispatchers.IO) { store.listAll() }
@@ -96,35 +119,27 @@ private fun BookLibraryContent(
         ActivityResultContracts.RequestPermission(),
     ) {}
 
-    fun startBook(id: String): Boolean {
+    fun askForNotifications() {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        return BookTranslationService.start(context, id)
     }
 
+    // Asked now and not after the import: by then this screen may be gone.
     fun import(ingest: () -> BookJob?) {
-        if (importing) return
-        importing = true
-        notice = null
-        scope.launch {
-            try {
-                val job = withContext(Dispatchers.IO) { ingest() }
-                notice = when {
-                    job == null -> R.string.book_import_failed
-                    !startBook(job.id) -> R.string.book_start_refused
-                    else -> null
-                }
-                reload()
-            } finally {
-                importing = false
-            }
-        }
+        askForNotifications()
+        app.bookImport.start(ingest) { id -> BookTranslationService.start(app, id) }
     }
 
-    LaunchedEffect(runningJobId) {
+    fun resume(id: String) {
+        app.bookImport.clearNotice()
+        askForNotifications()
+        BookTranslationService.start(context, id)
+    }
+
+    LaunchedEffect(runningJobId, importing) {
         reload()
         while (runningJobId != null) {
             delay(800)
@@ -135,13 +150,13 @@ private fun BookLibraryContent(
     val imagesLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
-        if (uris.isNotEmpty()) import { BookIngestor.ingestImages(context, uris, store) }
+        if (uris.isNotEmpty()) import { BookIngestor.ingestImages(app, uris, store) }
     }
 
     val folderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { treeUri ->
-        if (treeUri != null) import { BookIngestor.ingestFolder(context, treeUri, store) }
+        if (treeUri != null) import { BookIngestor.ingestFolder(app, treeUri, store) }
     }
 
     val archiveLauncher = rememberLauncherForActivityResult(
@@ -150,19 +165,22 @@ private fun BookLibraryContent(
         if (uri != null) {
             import {
                 when {
-                    BookIngestor.isPdfUri(context, uri) -> BookIngestor.ingestPdf(context, uri, store)
-                    BookIngestor.isCbzUri(context, uri) -> BookIngestor.ingestCbz(context, uri, store)
+                    BookIngestor.isPdfUri(app, uri) -> BookIngestor.ingestPdf(app, uri, store)
+                    BookIngestor.isCbzUri(app, uri) -> BookIngestor.ingestCbz(app, uri, store)
                     else -> null
                 }
             }
         }
     }
 
+    // Books come in one at a time, so the rows wait while one does.
+    fun pick(open: () -> Unit): (() -> Unit)? = if (importing) null else open
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(c.bg)
-            .systemBarsPadding()
+            .safeDrawingPadding()
             .padding(horizontal = Serifu.margin),
     ) {
         item(key = "header") {
@@ -176,27 +194,17 @@ private fun BookLibraryContent(
                 label = stringResource(R.string.book_import_cbz_pdf),
                 value = stringResource(R.string.book_pick_file),
                 emphasis = true,
-                onClick = {
-                    archiveLauncher.launch(
-                        arrayOf(
-                            "application/zip",
-                            "application/vnd.comicbook+zip",
-                            "application/x-cbz",
-                            "application/octet-stream",
-                            "application/pdf",
-                        ),
-                    )
-                },
+                onClick = pick { archiveLauncher.launch(ARCHIVE_TYPES) },
             )
             SettingLine(
                 label = stringResource(R.string.book_import_folder),
                 value = stringResource(R.string.book_pick_folder),
-                onClick = { folderLauncher.launch(null) },
+                onClick = pick { folderLauncher.launch(null) },
             )
             SettingLine(
                 label = stringResource(R.string.book_import_images),
                 value = stringResource(R.string.book_pick_pages),
-                onClick = { imagesLauncher.launch(arrayOf("image/*")) },
+                onClick = pick { imagesLauncher.launch(arrayOf("image/*")) },
             )
             val message = if (importing) R.string.book_importing else notice
             if (message != null) {
@@ -217,7 +225,7 @@ private fun BookLibraryContent(
             Hairline()
         }
 
-        if (jobs.isEmpty()) {
+        if (jobs?.isEmpty() == true) {
             item(key = "empty") {
                 Text(
                     text = stringResource(R.string.book_library_empty),
@@ -227,7 +235,7 @@ private fun BookLibraryContent(
                 )
             }
         } else {
-            items(jobs, key = { it.id }) { job ->
+            items(jobs.orEmpty(), key = { it.id }) { job ->
                 // The file can still say RUNNING after the process died; only the service knows.
                 val isRunning = runningJobId == job.id
                 BookJobRow(
@@ -235,7 +243,7 @@ private fun BookLibraryContent(
                     isRunning = isRunning,
                     onOpen = { onOpenBook(job.id) },
                     onCancel = { BookTranslationService.cancel(context) },
-                    onResume = { startBook(job.id) },
+                    onResume = { resume(job.id) },
                     onDelete = { deleteTarget = job },
                 )
                 Hairline()
@@ -257,6 +265,7 @@ private fun BookLibraryContent(
                     BookTranslationService.cancel(context)
                 }
                 deleteTarget = null
+                app.bookImport.clearNotice()
                 scope.launch {
                     withContext(Dispatchers.IO) { store.delete(target.id) }
                     reload()
@@ -280,14 +289,19 @@ private fun BookJobRow(
     val t = Serifu.type
     val statusText = when {
         isRunning -> stringResource(R.string.book_status_running, job.completedCount, job.totalPages)
-        job.isDone -> stringResource(R.string.book_status_done, job.totalPages)
+        job.isDone -> pluralStringResource(R.plurals.book_status_done, job.totalPages, job.totalPages)
         job.status == BookJobStatus.FAILED -> stringResource(R.string.book_status_failed, job.completedCount, job.totalPages)
         else -> stringResource(R.string.book_status_paused, job.completedCount, job.totalPages)
     }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = job.completedCount > 0, onClick = onOpen)
+            .clickable(
+                enabled = job.completedCount > 0,
+                onClickLabel = stringResource(R.string.book_action_open),
+                role = Role.Button,
+                onClick = onOpen,
+            )
             .padding(vertical = 12.dp),
     ) {
         Row(
@@ -329,6 +343,12 @@ private fun BookJobRow(
                         text = stringResource(R.string.book_action_resume),
                         selected = true,
                         onClick = onResume,
+                    )
+                } else {
+                    Pill(
+                        text = stringResource(R.string.book_action_open),
+                        selected = true,
+                        onClick = onOpen,
                     )
                 }
                 Pill(
