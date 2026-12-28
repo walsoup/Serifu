@@ -293,12 +293,17 @@ object Reducer {
     private fun onHudOpened(state: CoordinatorState): Transition =
         if (state.phase is Phase.Settling) Transition(state, listOf(Effect.CancelSettle)) else stay(state)
 
+    /**
+     * Opening the HUD parks AUTO, so closing it starts the timer again. A page that is
+     * already lettered stays up: anything that moved it has changed the phase by now.
+     */
     private fun onHudDismissed(state: CoordinatorState, now: Long, config: ReducerConfig): Transition {
         if (!config.canAuto()) return stay(state)
-        if (state.phase is Phase.Off || state.phase is Phase.Capturing || state.phase is Phase.Processing) {
-            return stay(state)
+        return when (state.phase) {
+            is Phase.Settling, is Phase.Interacting, is Phase.Idle, is Phase.Error ->
+                settling(state, now + config.settleDelayMs, invalidate = false)
+            is Phase.Off, is Phase.Capturing, is Phase.Processing, is Phase.Showing -> stay(state)
         }
-        return settling(state, now + config.settleDelayMs, invalidate = false)
     }
 
     private fun resume(state: CoordinatorState, now: Long, config: ReducerConfig): Transition {

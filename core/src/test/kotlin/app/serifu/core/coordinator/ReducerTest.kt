@@ -479,6 +479,45 @@ class ReducerTest {
     }
 
     @Test
+    fun closingTheHudKeepsThePageItWasOpenedOver() {
+        val showing = CoordinatorState(phase = Phase.Showing(3), generation = 2)
+        val opened = Reducer.reduce(showing, Event.HudOpened, now = 1_000, auto(hudVisible = true))
+        assertEquals(showing, opened.state)
+        assertTrue(opened.effects.isEmpty())
+
+        val closed = Reducer.reduce(opened.state, Event.HudDismissed, now = 7_000, auto())
+        assertEquals(showing, closed.state)
+        assertTrue(closed.effects.isEmpty())
+    }
+
+    @Test
+    fun closingTheHudPicksUpTheSettleThatOpeningItCancelled() {
+        val settling = CoordinatorState(phase = Phase.Settling(1_450), generation = 2)
+        val opened = Reducer.reduce(settling, Event.HudOpened, now = 1_100, auto(hudVisible = true))
+        assertEquals(listOf(Effect.CancelSettle), opened.effects)
+
+        val closed = Reducer.reduce(opened.state, Event.HudDismissed, now = 5_000, auto())
+        assertEquals(Phase.Settling(5_450), closed.state.phase)
+        assertTrue(closed.effects.contains(Effect.ScheduleSettle(5_450)))
+
+        // A page turned behind the HUD leaves AUTO holding, so closing it has to start the timer too.
+        val turned = Reducer.reduce(opened.state, Event.Scrolled, now = 1_200, auto(hudVisible = true))
+        assertEquals(Phase.Interacting, turned.state.phase)
+        val released = Reducer.reduce(turned.state, Event.HudDismissed, now = 5_000, auto())
+        assertEquals(Phase.Settling(5_450), released.state.phase)
+    }
+
+    @Test
+    fun closingTheHudStartsNothingWhenAutoCannotRun() {
+        val settling = CoordinatorState(phase = Phase.Settling(1_450), generation = 2)
+        for (config in listOf(manual(), auto(paused = true), auto(obscured = true))) {
+            val closed = Reducer.reduce(settling, Event.HudDismissed, now = 5_000, config)
+            assertEquals(settling, closed.state)
+            assertTrue(closed.effects.isEmpty())
+        }
+    }
+
+    @Test
     fun modeOffLeavesEveryPhase() {
         val phases = listOf(
             Phase.Off,

@@ -19,6 +19,20 @@ class SelfDetectionTest {
     }
 
     @Test
+    fun accentsCurlyQuotesAndEllipsesAreStillOurLettering() {
+        val lines = listOf(line("Ça ne m’étonne pas"), line("Où étais-tu passé…"))
+        assertTrue(SelfDetection.leaked(lines, listOf("Ça ne m’étonne pas du tout", "Où étais-tu passé…")))
+    }
+
+    @Test
+    fun untranslatedSourceTextOnScreenIsNotALeak() {
+        // A bubble the engine could not translate keeps its Japanese text. Reading the same
+        // Japanese off the real page must not cost a second screenshot every time.
+        val page = listOf("お前はもう死んでいる", "なんだと、貴様")
+        assertFalse(SelfDetection.leaked(page.map { line(it) }, page))
+    }
+
+    @Test
     fun twoCharacterLinesNeverCountAsHits() {
         val lines = listOf(line("OK"), line("GO"))
         val shown = listOf("OK Computer says hi", "GO away now please")

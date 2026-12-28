@@ -205,26 +205,18 @@ object BalloonBreak {
                 continue
             }
             if (charPack) {
-                // CJK kinsoku: avoid starting next line with closing punctuation by
-                // keeping it with the previous character, or pushing trailing opening bracket down.
-                val firstChar = word.firstOrNull()
-                if (firstChar != null && firstChar in kinsokuNoStart && current.size > 1) {
-                    val lastChar = current.last().firstOrNull()
-                    if (lastChar == null || lastChar !in kinsokuNoStart) {
-                        val carried = mutableListOf(current.removeAt(current.lastIndex), word)
-                        lines.add(current)
+                // CJK kinsoku: "！？" or "。」" moves down as one run with the character it
+                // closes, and an opening bracket goes with the text it opens.
+                val cut = kinsokuCut(current, word)
+                if (cut < current.size) {
+                    val carried = (current.subList(cut, current.size) + word).toMutableList()
+                    val carriedText = carried.joinToString("")
+                    if (measure(carriedText) <= widthForLine(lines.size + 1).coerceAtLeast(1f)) {
+                        lines.add(current.subList(0, cut).toMutableList())
                         current = carried
-                        currentText = carried.joinToString("")
+                        currentText = carriedText
                         continue
                     }
-                }
-                val prevLast = current.last().firstOrNull()
-                if (prevLast != null && prevLast in kinsokuNoEnd && current.size > 1) {
-                    val carried = mutableListOf(current.removeAt(current.lastIndex), word)
-                    lines.add(current)
-                    current = carried
-                    currentText = carried.joinToString("")
-                    continue
                 }
             } else {
                 val held = current.last()
@@ -254,6 +246,21 @@ object BalloonBreak {
         return lines
     }
 
+    /**
+     * Where to end [line] so that neither side of the break is illegal once [next]
+     * follows it. [line]'s own size when no earlier break is legal either.
+     */
+    private fun kinsokuCut(line: List<String>, next: String): Int {
+        for (cut in line.size downTo 1) {
+            val after = if (cut == line.size) next else line[cut]
+            if (mayBreakBetween(line[cut - 1], after)) return cut
+        }
+        return line.size
+    }
+
+    private fun mayBreakBetween(before: String, after: String): Boolean =
+        after.firstOrNull() !in kinsokuNoStart && before.firstOrNull() !in kinsokuNoEnd
+
     private fun balance(
         lines: MutableList<MutableList<String>>,
         widthForLine: (Int) -> Float,
@@ -269,16 +276,19 @@ object BalloonBreak {
         while (prev.size > 1 && last.size < prev.size) {
             // Never leave the previous line ending on a function word (even if prev shrinks to 1 word).
             if (!charPack && prev.size >= 2 && prev[prev.size - 2].lowercase(Locale.ROOT) in keepWithNext) break
-            val moved = prev.last()
-            if (charPack && moved.firstOrNull() in kinsokuNoStart) break
-            val trialLast = (listOf(moved) + last).joinToString(sep)
+            // CJK moves a whole unit ("よ！", "「あ") so that no step leaves a mark stranded.
+            val cut = if (charPack) kinsokuCut(prev.dropLast(1), prev.last()) else prev.size - 1
+            if (charPack && !mayBreakBetween(prev[cut - 1], prev[cut])) break
+            val moved = prev.subList(cut, prev.size).toList()
+            val trialLast = (moved + last).joinToString(sep)
             if (measure(trialLast) > lastMaxW) break
-            val trialPrev = prev.dropLast(1).joinToString(sep)
+            val trialPrev = prev.subList(0, cut).joinToString(sep)
             val before = abs(measure(prev.joinToString(sep)) - measure(last.joinToString(sep)))
             val after = abs(measure(trialPrev) - measure(trialLast))
-            if (last.size > 1 && after >= before) break
-            prev.removeAt(prev.lastIndex)
-            last.add(0, moved)
+            // A lone last word is always worth joining; anything else has to even the lines out.
+            if ((last.size > 1 || moved.size > 1) && after >= before) break
+            prev.subList(cut, prev.size).clear()
+            last.addAll(0, moved)
         }
         return lines
     }

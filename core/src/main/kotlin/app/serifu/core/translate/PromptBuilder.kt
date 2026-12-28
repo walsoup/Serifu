@@ -1,6 +1,7 @@
 package app.serifu.core.translate
 
 import app.serifu.core.Tuning
+import app.serifu.core.model.SourceLanguage
 import app.serifu.core.model.TargetLanguage
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -26,11 +27,13 @@ object PromptBuilder {
     fun buildStructured(request: PageTranslationRequest): Prompt {
         val sourceName = request.source.englishName
         val targetName = TargetLanguage.fromTag(request.target).englishName
-        val honorificsRule = if (request.keepHonorifics) {
-            "Keep Japanese honorifics such as -san, -kun, -chan, -sama and -senpai."
-        } else {
-            "Translate or drop honorifics naturally."
+        val honorificsRule = when {
+            // The setting is about Japanese suffixes and is greyed out for every other source.
+            request.source != SourceLanguage.JA -> null
+            request.keepHonorifics -> "Keep Japanese honorifics such as -san, -kun, -chan, -sama and -senpai."
+            else -> "Translate or drop honorifics naturally."
         }
+        val english = targetName == TargetLanguage.English.englishName
         val previous = request.previousPageLines
             .take(Tuning.PREVIOUS_PAGE_CONTEXT_LINES)
             .takeIf { it.isNotEmpty() }
@@ -61,11 +64,14 @@ object PromptBuilder {
             append("\n\nRules:\n")
             append("- Bubbles are listed in reading order. Use the neighbouring bubbles to work out who is speaking, pronouns and tone.\n")
             append("- Each bubble must fit its speech balloon: stay within \"max\" characters for that bubble.\n")
-            append("- ")
-            append(honorificsRule)
-            append("\n")
-            append("- Keep character names in their usual romanization.\n")
-            append("- For kind \"sfx\", give a short English sound effect in capitals (for example THUD, BA-DUMP, RUSTLE). If there is no good equivalent, romanize it.\n")
+            honorificsRule?.let { append("- ").append(it).append("\n") }
+            if (english) {
+                append("- Keep character names in their usual romanization.\n")
+                append("- For kind \"sfx\", give a short English sound effect in capitals (for example THUD, BA-DUMP, RUSTLE). If there is no good equivalent, romanize it.\n")
+            } else {
+                append("- Write character names the way published $targetName editions do.\n")
+                append("- For kind \"sfx\", give a short $targetName sound effect, in capitals if the script has them. If there is no good equivalent, spell the sound out in $targetName letters.\n")
+            }
             append("- The text came from OCR and may contain small errors. Translate what the author most plausibly wrote.\n")
             append("- Never add notes, explanations or quotation marks around the translation.\n")
             append("- Reply with JSON only, exactly in this shape: {\"t\":[{\"id\":0,\"text\":\"...\"}]} with one entry for every input id.")

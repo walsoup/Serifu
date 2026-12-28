@@ -7,21 +7,30 @@ import app.serifu.core.Tuning
  * Matching uses the first 12 characters, case-insensitive.
  */
 object SelfDetection {
-    private val latinOnly = Regex("^[A-Za-z0-9\\p{Punct}\\s]+$")
-
     fun leaked(lines: List<OcrLine>, shownTexts: List<String>): Boolean {
         val shown = shownTexts.map { prefixOf(it) }.filter { it.isNotEmpty() }
         if (shown.isEmpty()) return false
         var hits = 0
         for (line in lines) {
             val text = line.text.trim()
-            if (text.isEmpty() || !latinOnly.matches(text)) continue
+            if (text.isEmpty() || !isLatin(text)) continue
             val prefix = prefixOf(text)
             if (prefix.isNotEmpty() && shown.any { matches(it, prefix) }) {
                 hits++
             }
         }
         return hits >= Tuning.SELF_DETECT_LATIN_LINES
+    }
+
+    /** Latin letters with any accents, plus the digits, quotes and ellipses every script shares. */
+    private fun isLatin(text: String): Boolean = text.codePoints().allMatch { codePoint ->
+        when (Character.UnicodeScript.of(codePoint)) {
+            Character.UnicodeScript.LATIN,
+            Character.UnicodeScript.COMMON,
+            Character.UnicodeScript.INHERITED,
+            -> true
+            else -> false
+        }
     }
 
     private fun matches(shown: String, prefix: String): Boolean {
