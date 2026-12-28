@@ -87,7 +87,15 @@ class TranslationCoordinator(
         val engineId: EngineId,
     )
 
-    private val pageCache = PageCache<RenderPage>()
+    /** The AI pass a progressive page is still owed, kept so that turning back to it can finish the job. */
+    private class PendingUpgrade(
+        val lettered: PagePipeline.Lettering,
+        val safeBounds: app.serifu.core.geometry.IntRect?,
+    )
+
+    private class CachedPage(val page: RenderPage, val pendingUpgrade: PendingUpgrade? = null)
+
+    private val pageCache = PageCache<CachedPage>()
     @Volatile
     private var prevSnapshot: PrevPageSnapshot? = null
     private var prevReaderPkg: String? = null
@@ -334,6 +342,10 @@ class TranslationCoordinator(
 
     override fun onSource(language: SourceLanguage) {
         overlays.pill.confirmHaptic()
+        if (language == settings.sourceLanguage) {
+            closeHudUnchanged()
+            return
+        }
         replaceSettings(settings.copy(sourceLanguage = language))
         writeSettings { it.copy(sourceLanguage = language) }
         if (overlays.isHudShowing) overlays.dismissHudImmediately()
@@ -343,13 +355,19 @@ class TranslationCoordinator(
     override fun onMode(mode: TriggerMode) {
         overlays.pill.confirmHaptic()
         if (mode == settings.mode) {
-            if (overlays.isHudShowing) overlays.dismissHudImmediately()
+            closeHudUnchanged()
             return
         }
         replaceSettings(settings.copy(mode = mode))
         writeSettings { it.copy(mode = mode) }
         if (overlays.isHudShowing) overlays.dismissHudImmediately()
         send(Event.ModeChanged)
+    }
+
+    /** The choice was already on, so the page stays. Opening the HUD parked AUTO, and only this event restarts it. */
+    private fun closeHudUnchanged() {
+        if (overlays.isHudShowing) overlays.dismissHudImmediately()
+        send(Event.HudDismissed)
     }
 
     override fun onPauseToggle() {
@@ -528,7 +546,7 @@ class TranslationCoordinator(
                 val fingerprintMs = (clock() - fpStarted).coerceAtLeast(0)
                 val engineId = expectedEngineId(settings)
                 val variant = if (engineId == EngineId.BERGAMOT) settings.bergamotVariant.name else null
-                val exact = pageCache.get(
+                val cached = pageCache.get(
                     fingerprint,
                     frame.rotation,
                     settings.sourceLanguage,
@@ -536,8 +554,9 @@ class TranslationCoordinator(
                     engineId,
                     variant,
                 )
-                if (exact != null) {
+                if (cached != null) {
                     if (generation != state.generation) return
+                    val exact = cached.page
                     val snapshot = updateTimings {
                         it.copy(
                             captureMs = frame.captureMs,
@@ -559,6 +578,10 @@ class TranslationCoordinator(
                     Log.d(TAG, "cache=exact total=${snapshot.totalMs}ms")
                     snapshotPrev(frame, exact, settings.sourceLanguage, settings.targetLanguage, engineId)
                     send(Event.PageReady(generation, rememberPage(exact)))
+                    // The reader turned the page before the AI answered, so it still has to be asked.
+                    cached.pendingUpgrade?.let {
+                        launchProgressiveAiUpgrade(generation, fingerprint, frameW, frameH, frame.rotation, it)
+                    }
                     return
                 }
                 if (!recaptured && presence().reader) {
@@ -739,6 +762,12 @@ class TranslationCoordinator(
                             overlays.showTooltip(context.getString(R.string.overlay_fallback_toast))
                         }
                     }
+                    val pendingUpgrade = PendingUpgrade(lettered, safeBounds).takeIf {
+                        settings.quality == app.serifu.core.model.QualityMode.BEST_PROGRESSIVE &&
+                            pipeline.hasAiConfigured(settings) &&
+                            lettered.request != null &&
+                            lettered.outcome != null
+                    }
                     val variant = if (lettered.engine == EngineId.BERGAMOT) settings.bergamotVariant.name else null
                     pageCache.put(
                         fingerprint,
@@ -747,17 +776,12 @@ class TranslationCoordinator(
                         settings.targetLanguage,
                         lettered.engine,
                         variant,
-                        page,
+                        CachedPage(page, pendingUpgrade),
                     )
                     snapshotPrev(frame, page, settings.sourceLanguage, settings.targetLanguage, lettered.engine)
                     send(Event.PageReady(generation, rememberPage(page)))
-
-                    if (settings.quality == app.serifu.core.model.QualityMode.BEST_PROGRESSIVE &&
-                        pipeline.hasAiConfigured(settings) &&
-                        lettered.request != null &&
-                        lettered.outcome != null
-                    ) {
-                        launchProgressiveAiUpgrade(generation, fingerprint, frameW, frameH, frame.rotation, lettered, safeBounds)
+                    pendingUpgrade?.let {
+                        launchProgressiveAiUpgrade(generation, fingerprint, frameW, frameH, frame.rotation, it)
                     }
                 }
                 return
@@ -806,9 +830,9 @@ class TranslationCoordinator(
         frameW: Int,
         frameH: Int,
         rotation: Int,
-        lettered: PagePipeline.Lettering,
-        safeBounds: app.serifu.core.geometry.IntRect? = null,
+        upgrade: PendingUpgrade,
     ) {
+        val lettered = upgrade.lettered
         val request = lettered.request ?: return
         val outcome = lettered.outcome ?: return
         // Launch lazily so we can register the job under synchronized(aiJobs) BEFORE
@@ -826,7 +850,7 @@ class TranslationCoordinator(
                     retiled = lettered.retiled,
                     outcome = outcome,
                     settings = settings,
-                    safeBounds = safeBounds,
+                    safeBounds = upgrade.safeBounds,
                 )
                 val aiMs = (clock() - aiStart).coerceAtLeast(0)
                 if (generation == state.generation && upgraded != null) {
@@ -844,7 +868,7 @@ class TranslationCoordinator(
                                 settings.targetLanguage,
                                 lettered.engine,
                                 variant,
-                                upgraded,
+                                CachedPage(upgraded),
                             )
                             val pageId = rememberPage(upgraded)
                             lastEngine = EngineId.AI_REMOTE
@@ -900,12 +924,14 @@ class TranslationCoordinator(
         val visible = presence().reader && screenOn
         overlays.setPillVisible(visible)
         if (!visible) return
-        val mode = when {
-            settings.mode == TriggerMode.OFF -> "off"
-            paused -> "paused"
-            settings.mode == TriggerMode.MANUAL -> "manual mode"
-            else -> "auto mode"
-        }
+        val mode = context.getString(
+            when {
+                settings.mode == TriggerMode.OFF -> R.string.pill_mode_off
+                paused -> R.string.pill_mode_paused
+                settings.mode == TriggerMode.MANUAL -> R.string.pill_mode_manual
+                else -> R.string.pill_mode_auto
+            },
+        )
         overlays.applyPill(
             glyph = settings.sourceLanguage.seal,
             phase = pillPhase(),

@@ -30,7 +30,11 @@ data class ScreenGeometry(
     val height: Int,
     val insetTop: Int,
     val insetBottom: Int,
-)
+) {
+    /** The closest a window [windowHeight] tall can get to [y] while staying clear of the system bars. */
+    fun fitY(y: Int, windowHeight: Int): Int =
+        y.coerceIn(insetTop, (height - insetBottom - windowHeight).coerceAtLeast(insetTop))
+}
 
 interface PillHost {
     fun updateLayout(params: WindowManager.LayoutParams)
@@ -164,7 +168,7 @@ class FloatingControlPillView(context: Context) : View(context) {
         val geo = host?.geometry()
         layout.x = (rawX - grabDx).roundToInt()
         val proposed = (rawY - grabDy).roundToInt()
-        layout.y = if (geo == null) proposed else proposed.coerceIn(minY(geo), maxY(geo))
+        layout.y = geo?.fitY(proposed, height) ?: proposed
         pushLayout()
         invalidate()
     }
@@ -198,7 +202,13 @@ class FloatingControlPillView(context: Context) : View(context) {
     val isInteracting: Boolean get() = dragging || springing
 
     init {
-        isClickable = true
+        // Touches are classified in onTouchEvent and never get here. TalkBack and
+        // Switch Access perform these two actions instead of touching.
+        setOnClickListener { host?.onTap() }
+        setOnLongClickListener {
+            host?.onDoubleTap()
+            true
+        }
         glyphPaint.textSize = sp(14f)
         hairline.strokeWidth = dpF(1f)
         val density = resources.displayMetrics.density
@@ -442,14 +452,8 @@ class FloatingControlPillView(context: Context) : View(context) {
         return if (side == PillSide.END) screenWidth - width + off else -off
     }
 
-    private fun yFor(fraction: Float, geo: ScreenGeometry): Int {
-        val proposed = (fraction * geo.height).roundToInt()
-        return proposed.coerceIn(minY(geo), maxY(geo))
-    }
-
-    private fun minY(geo: ScreenGeometry) = geo.insetTop
-
-    private fun maxY(geo: ScreenGeometry) = (geo.height - geo.insetBottom - height).coerceAtLeast(minY(geo))
+    private fun yFor(fraction: Float, geo: ScreenGeometry): Int =
+        geo.fitY((fraction * geo.height).roundToInt(), height)
 
     private fun pushLayout() {
         val layout = params ?: return

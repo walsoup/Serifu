@@ -40,6 +40,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
@@ -153,7 +154,8 @@ class SerifuAccessibilityService : AccessibilityService() {
         overlays.events = reading
         overlays.attach()
         scope.launch {
-            app.settingsRepository.settings.filterNotNull().collect { settings ->
+            // Latest: loading a model can take over a minute, and a newer choice must not wait behind it.
+            app.settingsRepository.settings.filterNotNull().collectLatest { settings ->
                 reading.pushSettings(settings)
                 val isAiOnly = settings.quality == QualityMode.BEST_ONLY &&
                     pagePipeline.hasAiConfigured(settings)

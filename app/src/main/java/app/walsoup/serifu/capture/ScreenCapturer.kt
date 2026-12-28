@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.view.Display
 import app.serifu.core.Tuning
 import app.serifu.core.capture.ShotFailure
+import app.serifu.core.geometry.IntRect
 import app.walsoup.serifu.overlay.OverlayManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -47,18 +48,25 @@ class ScreenCapturer(
         val wait = notBefore - clock()
         if (wait > 0) delay(wait)
         if (!stillCurrent()) return CaptureOutcome.Superseded
-        // Overlay/view/WindowManager work is Main-only; capture() runs on Default/IO.
-        data class Preamble(
-            val rotation: Int,
-            val pillRect: app.serifu.core.geometry.IntRect?,
-            val systemBars: VerticalInsets,
-        )
-        val pre = withContext(Dispatchers.Main.immediate) {
-            overlays.canvas.awaitOffScreen()
-            overlays.dismissHudImmediately()
-            Preamble(overlays.rotation(), overlays.pillRectOnScreen(), overlays.systemBars())
+        return try {
+            // Overlay/view/WindowManager work is Main-only; capture() runs on Default/IO.
+            val pre = withContext(Dispatchers.Main.immediate) {
+                overlays.prepareScreenshot()
+                Preamble(overlays.rotation(), overlays.pillRectOnScreen(), overlays.systemBars())
+            }
+            if (stillCurrent()) takeShot(pre) else CaptureOutcome.Superseded
+        } finally {
+            overlays.endScreenshot()
         }
-        if (!stillCurrent()) return CaptureOutcome.Superseded
+    }
+
+    private class Preamble(
+        val rotation: Int,
+        val pillRect: IntRect?,
+        val systemBars: VerticalInsets,
+    )
+
+    private suspend fun takeShot(pre: Preamble): CaptureOutcome {
         val shotStarted = clock()
         lastScreenshotRequestUptimeMs = shotStarted
         return suspendCancellableCoroutine { cont ->

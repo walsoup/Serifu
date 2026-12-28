@@ -160,6 +160,11 @@
     <string name="dynamic_color_subtitle">Follow the wallpaper accent on buttons</string>
     <string name="pill_content_description">Serifu, %1$s, %2$s. Tap to translate now, touch and hold for options.</string>
     <string name="pill_content_description_phase">Serifu, %1$s, %2$s, %3$s. Tap to translate now, touch and hold for options.</string>
+    <!-- Second argument of the two descriptions above. -->
+    <string name="pill_mode_auto">auto mode</string>
+    <string name="pill_mode_manual">manual mode</string>
+    <string name="pill_mode_paused">paused</string>
+    <string name="pill_mode_off">off</string>
     <string name="phase_capturing">Capturing</string>
     <string name="phase_recognising">Recognising text</string>
     <string name="phase_translating">Translating</string>
@@ -405,6 +410,7 @@
     <!-- Mode & engine labels (shared across Home, Engine, HUD) -->
     <string name="engine_mode_on_device">On-device</string>
     <string name="engine_mode_progressive">On-device, then AI</string>
+    <string name="engine_mode_hybrid">Hybrid</string>
     <string name="engine_mode_ai_only">AI only</string>
     <string name="engine_name_bergamot">Bergamot</string>
     <string name="engine_name_mlkit">ML Kit</string>
@@ -449,6 +455,12 @@
     <string name="hud_engine_mlkit_fallback">ML Kit (fallback)</string>
     <string name="hud_engine_ai">AI</string>
     <string name="hud_open_languages">Models</string>
+    <string name="hud_mode_auto">AUTO</string>
+    <string name="hud_mode_manual">MANUAL</string>
+    <string name="hud_mode_off">OFF</string>
+    <string name="hud_pause">Pause</string>
+    <string name="hud_resume">Resume</string>
+    <string name="hud_open">Open</string>
 
     <!-- Target language sheet badge -->
     <string name="target_mlkit_only_badge">ML Kit only</string>

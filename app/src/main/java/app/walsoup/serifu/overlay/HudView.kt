@@ -4,9 +4,11 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.serifu.core.Tuning
@@ -121,6 +123,7 @@ class HudView(context: Context) : LinearLayout(context) {
         }
         val langRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
+            spaceSegments()
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, dp(48))
             SourceLanguage.entries.forEach { language ->
                 val view = segment(language.nativeName, language == model.source, letterSpace = false, minWidthPx = dp(56)) {
@@ -138,17 +141,16 @@ class HudView(context: Context) : LinearLayout(context) {
         addView(langScroll)
         addView(divider(gap))
         addView(row(gap).apply {
-            addView(segment("AUTO", model.mode == TriggerMode.AUTO, letterSpace = true) { host?.onMode(TriggerMode.AUTO) })
-            addView(segment("MANUAL", model.mode == TriggerMode.MANUAL, letterSpace = true) { host?.onMode(TriggerMode.MANUAL) })
-            addView(segment("OFF", model.mode == TriggerMode.OFF, letterSpace = true) { host?.onMode(TriggerMode.OFF) })
+            addView(modeSegment(R.string.hud_mode_auto, TriggerMode.AUTO, model.mode))
+            addView(modeSegment(R.string.hud_mode_manual, TriggerMode.MANUAL, model.mode))
+            addView(modeSegment(R.string.hud_mode_off, TriggerMode.OFF, model.mode))
         })
         addView(divider(gap))
         addView(row(gap).apply {
-            addView(segment(if (model.paused) "Resume" else "Pause", selected = model.paused, letterSpace = false) {
-                host?.onPauseToggle()
-            })
+            val pauseLabel = context.getString(if (model.paused) R.string.hud_resume else R.string.hud_pause)
+            addView(segment(pauseLabel, selected = model.paused, letterSpace = false) { host?.onPauseToggle() })
             addView(peekSegment())
-            addView(segment("Open", selected = false, letterSpace = false) { host?.onOpenApp() })
+            addView(segment(context.getString(R.string.hud_open), selected = false, letterSpace = false) { host?.onOpenApp() })
         })
         if (model.engineLabel != null) {
             addView(divider(gap))
@@ -196,7 +198,7 @@ class HudView(context: Context) : LinearLayout(context) {
 
     fun poke() {
         removeCallbacks(dismissRunnable)
-        postDelayed(dismissRunnable, Tuning.HUD_DISMISS_MS)
+        postDelayed(dismissRunnable, context.timeToAct(Tuning.HUD_DISMISS_MS))
     }
 
     fun stopTimer() {
@@ -241,10 +243,15 @@ class HudView(context: Context) : LinearLayout(context) {
 
     private fun row(gap: Int): LinearLayout = LinearLayout(context).apply {
         orientation = HORIZONTAL
-        showDividers = SHOW_DIVIDER_MIDDLE
-        dividerPadding = 0
+        spaceSegments()
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(48))
         this.tag = gap
+    }
+
+    /** Space between segments only, so a row lines up with both edges of the panel. */
+    private fun LinearLayout.spaceSegments() {
+        showDividers = SHOW_DIVIDER_MIDDLE
+        dividerDrawable = android.graphics.drawable.GradientDrawable().apply { setSize(dp(4), 0) }
     }
 
     private fun divider(gap: Int): LinearLayout = LinearLayout(context).apply {
@@ -287,6 +294,19 @@ class HudView(context: Context) : LinearLayout(context) {
         setPadding(dp(6), dp(6), dp(6), dp(6))
     }
 
+    private fun modeSegment(labelRes: Int, mode: TriggerMode, current: TriggerMode): TextView =
+        segment(context.getString(labelRes), mode == current, letterSpace = true) { host?.onMode(mode) }
+
+    /**
+     * Every segment of a row is the same width, so a larger font size has nowhere to
+     * grow: without this, "Hold to peek" loses its last word.
+     */
+    private fun TextView.shrinkToFit(maxSp: Float) {
+        val smallest = dp(8)
+        val largest = sp(maxSp).toInt().coerceAtLeast(smallest + 1)
+        setAutoSizeTextTypeUniformWithConfiguration(smallest, largest, 1, TypedValue.COMPLEX_UNIT_PX)
+    }
+
     private fun segment(
         label: String,
         selected: Boolean,
@@ -296,9 +316,11 @@ class HudView(context: Context) : LinearLayout(context) {
     ): TextView = TextView(context).apply {
         text = label
         gravity = Gravity.CENTER
-        textSize = if (label.length > 5 && minWidthPx == 0) 10.5f else 11.5f
         maxLines = 1
+        if (minWidthPx > 0) textSize = 11.5f else shrinkToFit(if (label.length > 5) 10.5f else 11.5f)
         setPadding(dp(6), 0, dp(6), 0)
+        isSelected = selected
+        accessibilityDelegate = ButtonRole
         setTextColor(if (selected) colors.onPrimary else colors.text)
         background = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = dpF(7f)
@@ -313,9 +335,7 @@ class HudView(context: Context) : LinearLayout(context) {
         setOnClickListener { onClick() }
         val width = if (minWidthPx > 0) LayoutParams.WRAP_CONTENT else 0
         val weight = if (minWidthPx > 0) 0f else 1f
-        layoutParams = LayoutParams(width, LayoutParams.MATCH_PARENT, weight).apply {
-            marginEnd = dp(4)
-        }
+        layoutParams = LayoutParams(width, LayoutParams.MATCH_PARENT, weight)
         if (minWidthPx > 0) minimumWidth = minWidthPx
         contentDescription = label
     }
@@ -324,8 +344,8 @@ class HudView(context: Context) : LinearLayout(context) {
     private fun peekSegment(): TextView = TextView(context).apply {
         text = context.getString(R.string.hud_peek)
         gravity = Gravity.CENTER
-        textSize = 10.5f
         maxLines = 1
+        shrinkToFit(10.5f)
         setPadding(dp(6), 0, dp(6), 0)
         setTextColor(colors.text)
         contentDescription = context.getString(R.string.hud_peek_description)
@@ -334,7 +354,7 @@ class HudView(context: Context) : LinearLayout(context) {
             setColor(android.graphics.Color.TRANSPARENT)
             setStroke(dp(1), this@HudView.colors.hairline)
         }
-        layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4) }
+        layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
         setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -349,6 +369,14 @@ class HudView(context: Context) : LinearLayout(context) {
                 }
                 else -> false
             }
+        }
+    }
+
+    /** The segments are styled TextViews; a screen reader should still call them buttons. */
+    private object ButtonRole : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = android.widget.Button::class.java.name
         }
     }
 

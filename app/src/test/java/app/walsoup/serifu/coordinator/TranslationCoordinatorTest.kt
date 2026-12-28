@@ -208,6 +208,23 @@ class TranslationCoordinatorTest {
         env.scope.cancel()
     }
 
+    /** Opening the HUD parks AUTO, so a choice that changes nothing still has to report it closing. */
+    @Test
+    fun pickingWhatIsAlreadyOnOnlyClosesTheHud() = runBlocking {
+        val env = harness()
+        env.coordinator.recordEventsForTest = true
+
+        env.coordinator.onMode(TriggerMode.AUTO)
+        env.coordinator.onSource(SourceLanguage.JA)
+
+        assertEquals(
+            listOf<Event>(Event.HudDismissed, Event.HudDismissed),
+            env.coordinator.sentEventsForTest,
+        )
+
+        env.scope.cancel()
+    }
+
     private fun harness(
         presence: () -> EventRouter.State = { EventRouter.State(reader = true) },
     ): Harness {

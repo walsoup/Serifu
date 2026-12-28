@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.compose.ui.graphics.toArgb
 import app.serifu.core.Tuning
@@ -211,6 +212,38 @@ class OverlayUiTest {
         assertEquals("release after a long press does not translate", 0, taps)
     }
 
+    /** TalkBack and Switch Access perform actions on the view; they never touch it. */
+    @Test
+    fun pillAnswersAccessibilityActions() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val pill = FloatingControlPillView(activity)
+        var taps = 0
+        var menus = 0
+        pill.bind(
+            WindowManager.LayoutParams(),
+            object : PillHost {
+                override fun updateLayout(params: WindowManager.LayoutParams) = Unit
+                override fun geometry() = ScreenGeometry(1080, 1920, 0, 0)
+                override fun onTap() { taps++ }
+                override fun onOutside() = Unit
+                override fun onDoubleTap() { menus++ }
+                override fun onHold(held: Boolean) = Unit
+                override fun onDocked(side: PillSide, yFraction: Float) = Unit
+                override fun hapticsEnabled() = false
+            },
+        )
+        activity.setContentView(pill)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        pill.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null)
+        assertEquals("activating the pill translates", 1, taps)
+        assertEquals(0, menus)
+
+        pill.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null)
+        assertEquals("a long press opens the HUD", 1, menus)
+        assertEquals("and does not translate", 1, taps)
+    }
+
     @Test
     fun pillLongPressFiresHaptic() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
@@ -255,6 +288,64 @@ class OverlayUiTest {
             -1,
             shadowOf(pill).lastHapticFeedbackPerformed(),
         )
+    }
+
+    @Test
+    fun hudSaysWhichChoicesAreOn() {
+        val view = hud(RuntimeEnvironment.getApplication())
+        assertTrue(segment(view, "AUTO").isSelected)
+        assertFalse(segment(view, "MANUAL").isSelected)
+        assertTrue(segment(view, SourceLanguage.JA.nativeName).isSelected)
+        assertFalse(segment(view, SourceLanguage.KO.nativeName).isSelected)
+        val info = segment(view, "AUTO").createAccessibilityNodeInfo()
+        assertEquals("android.widget.Button", info.className)
+        assertTrue(info.isSelected)
+    }
+
+    @Test
+    fun hudRowsLineUpWithBothEdges() {
+        val view = hud(RuntimeEnvironment.getApplication())
+        layout(view)
+        for ((first, last) in listOf("AUTO" to "OFF", "Pause" to "Open")) {
+            val row = segment(view, first).parent as View
+            assertEquals("$first starts the row", 0, segment(view, first).left)
+            assertEquals("$last ends it", row.width, segment(view, last).right)
+        }
+    }
+
+    @Test
+    fun hudLabelsStayWholeAtALargeFontSize() {
+        val base = RuntimeEnvironment.getApplication()
+        val large = Configuration(base.resources.configuration).apply { fontScale = 1.5f }
+        val view = hud(base.createConfigurationContext(large))
+        layout(view)
+        for (label in listOf("AUTO", "MANUAL", "OFF", "Pause", "Hold to peek", "Open")) {
+            val segment = segment(view, label)
+            val room = segment.width - segment.compoundPaddingLeft - segment.compoundPaddingRight
+            val needed = segment.paint.measureText(label)
+            assertTrue("$label needs $needed px and has $room", needed <= room)
+        }
+    }
+
+    @Test
+    fun tooltipHugsItsMessage() {
+        val context = RuntimeEnvironment.getApplication()
+        val density = context.resources.displayMetrics.density
+        val tooltip = TooltipView(context)
+        tooltip.setMessage("Short")
+        val short = tooltip.measuredWidthPx()
+        tooltip.setMessage("A much longer message that has to wrap onto a second line to be read")
+        val long = tooltip.measuredWidthPx()
+        assertTrue("short $short, long $long", short < long / 2)
+        assertTrue("$long px is wider than the limit", long <= 252 * density + 1)
+    }
+
+    @Test
+    fun tooltipCanBeReadAloud() {
+        val tooltip = TooltipView(RuntimeEnvironment.getApplication())
+        tooltip.setMessage("Download the Japanese pack in Serifu.")
+        assertEquals("Download the Japanese pack in Serifu.", tooltip.contentDescription)
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, tooltip.accessibilityLiveRegion)
     }
 
     @Test
@@ -362,6 +453,9 @@ class OverlayUiTest {
         }
         return null
     }
+
+    private fun segment(view: View, label: String): TextView =
+        findText(view, label) ?: error("$label is missing")
 
     private fun tap(view: View) {
         tapAt(view, (view.width / 2f).coerceAtLeast(1f), (view.height / 2f).coerceAtLeast(1f))

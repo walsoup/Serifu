@@ -3,6 +3,7 @@ package app.walsoup.serifu.overlay
 import android.accessibilityservice.AccessibilityService
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.os.SystemClock
 import android.view.Display
 import android.view.Gravity
 import android.view.Surface
@@ -15,6 +16,7 @@ import app.serifu.core.geometry.IntRect
 import app.serifu.core.model.PillSide
 import app.serifu.core.model.SourceLanguage
 import app.serifu.core.model.TriggerMode
+import kotlinx.coroutines.delay
 
 interface OverlayEvents {
     fun onPillTap()
@@ -43,6 +45,15 @@ class OverlayManager(
     private var hudParams: WindowManager.LayoutParams? = null
     private val tooltipDismiss = Runnable { dismissTooltip() }
     private var attached = false
+
+    /** When a window was last taken down. The compositor needs a moment before a screenshot is free of it. */
+    private var lastWindowGoneAtMs = 0L
+
+    /** Set while a screenshot is keeping the tooltip off the screen. */
+    @Volatile
+    private var tooltipHeldBack = false
+    private val tooltipReturn = Runnable { tooltip.visibility = View.VISIBLE }
+    internal val tooltipForTest: View get() = tooltip
     var events: OverlayEvents? = null
 
     /** The HUD is still attached while it fades out, but it no longer counts as showing. */
@@ -121,7 +132,7 @@ class OverlayManager(
         hudParams = params
         val gap = service.dp(8)
         params.x = if (hud.tailTowardEnd) pillRect.left - width - gap else pillRect.right + gap
-        params.y = (pillRect.centerY - height / 2).coerceIn(geo.insetTop, (geo.height - height).coerceAtLeast(geo.insetTop))
+        params.y = geo.fitY(pillRect.centerY - height / 2, height)
         hud.alpha = 0f
         hud.scaleX = 0.92f
         hud.scaleY = 0.92f
@@ -176,8 +187,7 @@ class OverlayManager(
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
         )
         params.height = hud.measuredHeight.coerceAtLeast(service.dp(44))
-        val geo = geometry()
-        params.y = params.y.coerceIn(geo.insetTop, (geo.height - params.height).coerceAtLeast(geo.insetTop))
+        params.y = geometry().fitY(params.y, params.height)
         try {
             wm.updateViewLayout(hud, params)
         } catch (_: IllegalArgumentException) {
@@ -185,8 +195,37 @@ class OverlayManager(
         }
     }
 
+    /**
+     * Clears the screen of everything Serifu draws except the pill, which the
+     * pipeline masks out. The HUD and the tooltip carry text of their own, and the
+     * recogniser would read it as part of the page. Pair with [endScreenshot].
+     */
+    suspend fun prepareScreenshot() {
+        dismissHudImmediately()
+        // A screenshot this one replaces may still be about to bring the tooltip back.
+        tooltip.removeCallbacks(tooltipReturn)
+        if (tooltip.parent != null) {
+            tooltipHeldBack = true
+            if (tooltip.visibility == View.VISIBLE) {
+                tooltip.visibility = View.INVISIBLE
+                lastWindowGoneAtMs = SystemClock.uptimeMillis()
+            }
+        }
+        canvas.awaitOffScreen()
+        val wait = lastWindowGoneAtMs + Tuning.OFFSCREEN_SAFE_MS - SystemClock.uptimeMillis()
+        if (wait > 0) delay(wait)
+    }
+
+    /** Puts back the tooltip [prepareScreenshot] hid. Callable from any thread. */
+    fun endScreenshot() {
+        if (!tooltipHeldBack) return
+        tooltipHeldBack = false
+        tooltip.post(tooltipReturn)
+    }
+
     fun showTooltip(message: String, onClick: (() -> Unit)? = null) {
         tooltip.setMessage(message)
+        tooltip.visibility = View.VISIBLE
         if (onClick != null) {
             tooltip.isClickable = true
             tooltip.setOnClickListener {
@@ -214,13 +253,10 @@ class OverlayManager(
         )
         val gap = service.dp(8)
         params.x = if (tooltip.tailOnEnd) pillRect.left - width - gap else pillRect.right + gap
-        params.y = (pillRect.centerY - height / 2).coerceIn(
-            geo.insetTop,
-            (geo.height - geo.insetBottom - height).coerceAtLeast(geo.insetTop),
-        )
+        params.y = geo.fitY(pillRect.centerY - height / 2, height)
         if (tooltip.parent == null) wm.addView(tooltip, params) else wm.updateViewLayout(tooltip, params)
         tooltip.removeCallbacks(tooltipDismiss)
-        tooltip.postDelayed(tooltipDismiss, Tuning.TOOLTIP_DISMISS_MS)
+        tooltip.postDelayed(tooltipDismiss, service.timeToAct(Tuning.TOOLTIP_DISMISS_MS))
     }
 
     fun dismissTooltip() {
@@ -273,6 +309,8 @@ class OverlayManager(
 
     override fun updateLayout(params: WindowManager.LayoutParams) {
         if (pill.parent != null) wm.updateViewLayout(pill, params)
+        // The HUD hangs off the pill, so it cannot stay where the pill used to be.
+        if (isHudShowing) dismissHud(animated = true)
     }
 
     override fun onTap() = events?.onPillTap() ?: Unit
@@ -332,6 +370,7 @@ class OverlayManager(
 
     private fun remove(view: View) {
         if (view.parent != null) {
+            lastWindowGoneAtMs = SystemClock.uptimeMillis()
             try {
                 wm.removeView(view)
             } catch (_: IllegalArgumentException) {
