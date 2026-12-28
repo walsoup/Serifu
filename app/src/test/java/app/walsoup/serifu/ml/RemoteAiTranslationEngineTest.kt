@@ -135,6 +135,27 @@ class RemoteAiTranslationEngineTest {
     }
 
     @Test
+    fun endpointQueryStaysBehindThePath() {
+        assertEquals(
+            "https://res.openai.azure.com/openai/v1/chat/completions?api-version=preview",
+            buildRemoteRequestUrl("https://res.openai.azure.com/openai/v1?api-version=preview", "k"),
+        )
+        assertEquals(
+            "https://res.openai.azure.com/openai/v1/chat/completions?api-version=preview",
+            buildRemoteRequestUrl("https://res.openai.azure.com/openai/v1/?api-version=preview", "k"),
+        )
+        assertEquals(
+            "https://gw.example.com/v1/chat/completions?route=a/b",
+            buildRemoteRequestUrl("https://gw.example.com/v1/chat/completions?route=a/b", "k"),
+        )
+        assertEquals(
+            "a pasted trailing slash must not repeat the path",
+            "https://example.com/v1/chat/completions",
+            buildRemoteRequestUrl("https://example.com/v1/chat/completions/", "k"),
+        )
+    }
+
+    @Test
     fun engineAndSettingsAgreeOnWhatIsConfigured() {
         // An OpenAI endpoint without a key was "ready" here and "key needed" in the UI.
         val keyless = Settings(aiApiKey = "", aiEndpoint = "https://api.openai.com/v1")

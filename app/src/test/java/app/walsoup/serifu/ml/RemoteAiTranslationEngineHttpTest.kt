@@ -1,5 +1,6 @@
 package app.walsoup.serifu.ml
 
+import app.serifu.core.Tuning
 import app.serifu.core.model.BubbleKind
 import app.serifu.core.model.ReasoningEffort
 import app.serifu.core.model.SourceLanguage
@@ -65,6 +66,47 @@ class RemoteAiTranslationEngineHttpTest {
         assertEquals(1, server.bodies.size)
     }
 
+    @Test
+    fun honorificsChoiceIsNotAnsweredFromTheOtherStylesCache() = runBlocking {
+        server.reply = { body -> 200 to openAi(if ("Keep Japanese honorifics" in body) "Tanaka-san!" else "Tanaka!") }
+        val engine = engine()
+        val kept = page("田中さん！")
+        val dropped = kept.copy(keepHonorifics = false)
+
+        assertEquals("Tanaka-san!", engine.translatePage(kept).byId[1])
+        assertEquals("Tanaka!", engine.translatePage(dropped).byId[1])
+        assertEquals(2, server.bodies.size)
+
+        assertEquals("Tanaka-san!", engine.translatePage(kept).byId[1])
+        assertEquals("Tanaka!", engine.translatePage(dropped).byId[1])
+        assertEquals("both answers are remembered", 2, server.bodies.size)
+    }
+
+    @Test
+    fun finishedChunksSurviveALaterFailure() = runBlocking {
+        val bubbles = (1..Tuning.PROMPT_MAX_BUBBLES_PER_REQUEST + 5).map {
+            BubbleText(it, BubbleKind.DIALOGUE, "台詞[$it]", 20)
+        }
+        val request = page("").copy(bubbles = bubbles)
+        // The first chunk is answered in full, the second one is refused.
+        server.reply = { if (server.bodies.size == 1) 200 to openAi(1..bubbles.size) else 500 to "busy" }
+        val engine = engine()
+        try {
+            engine.translatePage(request)
+            fail("the second chunk was refused")
+        } catch (expected: RuntimeException) {
+            assertTrue(expected.message, "500" in expected.message.orEmpty())
+        }
+
+        server.reply = { 200 to openAi(1..bubbles.size) }
+        val result = engine.translatePage(request)
+        assertEquals("only the refused chunk is asked again", 3, server.bodies.size)
+        assertFalse("台詞[1]" in server.bodies.last())
+        assertTrue("台詞[${bubbles.size}]" in server.bodies.last())
+        assertEquals("line 1", result.byId[1])
+        assertEquals("line ${bubbles.size}", result.byId[bubbles.size])
+    }
+
     private fun engine() = RemoteAiTranslationEngine(
         settingsProvider = {
             Settings(
@@ -77,6 +119,11 @@ class RemoteAiTranslationEngineHttpTest {
 
     private fun openAi(text: String) =
         """{"choices":[{"message":{"content":"{\"t\":[{\"id\":1,\"text\":\"$text\"}]}"}}]}"""
+
+    private fun openAi(ids: IntRange): String {
+        val lines = ids.joinToString(",") { "{\\\"id\\\":$it,\\\"text\\\":\\\"line $it\\\"}" }
+        return "{\"choices\":[{\"message\":{\"content\":\"{\\\"t\\\":[$lines]}\"}}]}"
+    }
 
     private fun page(text: String) = PageTranslationRequest(
         source = SourceLanguage.JA,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
@@ -204,29 +205,27 @@ class SettingsRepository(
     private val crypto: ApiKeyCrypto = ApiKeyCrypto(context),
 ) {
     val settings: StateFlow<Settings?> = context.serifuSettingsDataStore.data
-        .map { prefs -> prefs.toSettings(KnownReaders.installed(context), crypto::decrypt) }
+        .map { prefs -> prefs.toSettings(defaultReaders(prefs), crypto::decrypt) }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     suspend fun update(transform: (Settings) -> Settings) {
         context.serifuSettingsDataStore.edit { prefs ->
-            val rawStored = prefs[SettingsKeys.aiApiKey]
-            val decryptResult = crypto.decryptResult(rawStored)
-            val currentPlaintext = when (decryptResult) {
-                is ApiKeyCrypto.Result.Success -> decryptResult.plaintext
-                is ApiKeyCrypto.Result.Empty, is ApiKeyCrypto.Result.Error -> ""
-            }
-            val current = prefs.toSettings(KnownReaders.installed(context)) { currentPlaintext }
-            val next = transform(current)
-
-            // If decryption failed, and the caller didn't explicitly change the key from currentPlaintext (""),
-            // preserve the raw stored ciphertext rather than overwriting it with an encrypted blank string.
-            val shouldPreserveKey = decryptResult is ApiKeyCrypto.Result.Error && next.aiApiKey == currentPlaintext
-
-            next.writeTo(prefs) { plainKey ->
-                if (shouldPreserveKey) rawStored.orEmpty() else crypto.encrypt(plainKey)
+            val storedKey = prefs[SettingsKeys.aiApiKey].orEmpty()
+            val plainKey = crypto.decrypt(storedKey)
+            val current = prefs.toSettings(defaultReaders(prefs)) { plainKey }
+            transform(current).writeTo(prefs) { nextKey ->
+                // An unchanged key keeps its stored form. Encrypting again would add a
+                // Keystore round trip to every slider step, and a key that would not
+                // decrypt just now reads as blank but must survive. The exception is a
+                // key stored in the clear, from before there was encryption.
+                if (nextKey == plainKey && storedKey != plainKey) storedKey else crypto.encrypt(nextKey)
             }
         }
     }
+
+    /** Asking about every known reader app is slow, so only when nothing is stored yet. */
+    private fun defaultReaders(prefs: Preferences): Set<String> =
+        if (SettingsKeys.readerPackages in prefs) emptySet() else KnownReaders.installed(context)
 }
 
 fun sourceLabel(language: SourceLanguage): String = language.englishName

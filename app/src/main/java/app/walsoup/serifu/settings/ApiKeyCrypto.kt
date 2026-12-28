@@ -31,7 +31,7 @@ open class ApiKeyCrypto(appContext: Context) {
         data class Error(val cause: Throwable) : Result
     }
 
-    fun encrypt(plaintext: String): String {
+    open fun encrypt(plaintext: String): String {
         if (plaintext.isEmpty()) return ""
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)

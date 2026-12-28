@@ -3,6 +3,7 @@ package app.walsoup.serifu.ml
 import android.util.Log
 import app.serifu.core.Tuning
 import app.serifu.core.model.ReasoningEffort
+import app.serifu.core.model.SourceLanguage
 import app.serifu.core.translate.EngineAvailability
 import app.serifu.core.translate.EngineId
 import app.serifu.core.translate.LlmResponseParser
@@ -68,7 +69,7 @@ class RemoteAiTranslationEngine(
     }
 
     override suspend fun availability(
-        source: app.serifu.core.model.SourceLanguage,
+        source: SourceLanguage,
         target: String,
     ): EngineAvailability {
         return if (isConfigured()) {
@@ -90,7 +91,7 @@ class RemoteAiTranslationEngine(
             val pending = ArrayList<app.serifu.core.translate.BubbleText>()
             for (bubble in request.bubbles) {
                 if (bubble.text.isBlank()) continue
-                val cached = cache.get(cache.key(id, request.target, "$configTag|${request.source.tag}|${bubble.text}"))
+                val cached = cache.get(cacheKey(configTag, request, bubble.text))
                 if (cached != null) {
                     translated[bubble.id] = cached
                 } else {
@@ -105,26 +106,30 @@ class RemoteAiTranslationEngine(
             // Bounded prompts: OCR garbage on a busy spread must not scale one
             // request's token cost and latency without limit.
             val budgets = pending.associate { it.id to it.charBudget }
-            val parsed = HashMap<Int, String>()
             for (chunk in pending.chunked(Tuning.PROMPT_MAX_BUBBLES_PER_REQUEST)) {
                 val prompt = PromptBuilder.buildStructured(request.copy(bubbles = chunk))
                 val fallback = chunk.associate { it.id to it.text }
                 val rawContent = withTimeout(Tuning.AI_REMOTE_TIMEOUT_MS) {
                     callApiWithFallback(settings, prompt.system, prompt.user)
                 }
-                parsed.putAll(LlmResponseParser.parse(rawContent, fallback, budgets))
-            }
-            Log.i(TAG, "Translated ${pending.size} bubbles via AI")
-            for (bubble in pending) {
-                val text = parsed[bubble.id] ?: bubble.text
-                translated[bubble.id] = text
-                if (text != bubble.text) {
-                    cache.put(cache.key(id, request.target, "$configTag|${request.source.tag}|${bubble.text}"), text)
+                val parsed = LlmResponseParser.parse(rawContent, fallback, budgets)
+                // Kept as each chunk lands: if a later one fails, the retry only pays for the rest.
+                for (bubble in chunk) {
+                    val text = parsed[bubble.id] ?: bubble.text
+                    translated[bubble.id] = text
+                    if (text != bubble.text) cache.put(cacheKey(configTag, request, bubble.text), text)
                 }
             }
+            Log.i(TAG, "Translated ${pending.size} bubbles via AI")
 
             PageTranslationResult(id, translated)
         }
+
+    /** The prompt mentions honorifics for Japanese only, so only there do they split the cache. */
+    private fun cacheKey(configTag: String, request: PageTranslationRequest, text: String): String {
+        val style = if (request.source == SourceLanguage.JA && !request.keepHonorifics) "|no-honorifics" else ""
+        return cache.key(id, request.target, "$configTag$style|${request.source.tag}|$text")
+    }
 
     private suspend fun callApiWithFallback(settings: Settings, system: String, user: String): String {
         val configTag = cacheConfigTag(settings)
@@ -305,13 +310,15 @@ internal fun buildRemoteRequestUrl(endpoint: String, apiKey: String): String {
     val raw = endpoint.trim()
     // Gemini authenticates via the x-goog-api-key header; the key must never be in the URL.
     if (isGeminiEndpoint(raw)) return raw
-    return when {
-        raw.isEmpty() -> "https://api.openai.com/v1/chat/completions"
-        raw.endsWith("/chat/completions") -> raw
-        raw.endsWith("/") -> "${raw}chat/completions"
-        else -> "$raw/chat/completions"
-    }
+    if (raw.isEmpty()) return "https://api.openai.com/v1/chat/completions"
+    // Azure and some gateways need a query (?api-version=...), which has to stay behind the path.
+    val path = raw.substringBefore('#').substringBefore('?')
+    val suffix = raw.substring(path.length)
+    val base = path.trimEnd('/')
+    return (if (base.endsWith(CHAT_COMPLETIONS)) base else base + CHAT_COMPLETIONS) + suffix
 }
+
+private const val CHAT_COMPLETIONS = "/chat/completions"
 
 /** Self-hosted gateways echo request fragments in error bodies: truncate in release. */
 internal fun redactedErrorBody(body: String): String =

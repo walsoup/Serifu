@@ -67,4 +67,59 @@ class ApiKeyCryptoTest {
         val repoAfterRecovery = SettingsRepository(app, scope, crypto)
         assertEquals("sk-secret-key-12345", repoAfterRecovery.settings.value?.aiApiKey)
     }
+
+    /** Every slider step is a write, and the Keystore is slow. */
+    @Test
+    fun anotherSettingDoesNotEncryptTheKeyAgain() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        var encryptions = 0
+        // Robolectric has no Keystore, so stand in something that is not the plain key.
+        val crypto = object : ApiKeyCrypto(app) {
+            override fun encrypt(plaintext: String): String {
+                encryptions++
+                return if (plaintext.isEmpty()) "" else "v1:" + plaintext.reversed()
+            }
+
+            override fun decryptResult(stored: String?): Result = when {
+                stored.isNullOrEmpty() -> Result.Empty
+                stored.startsWith("v1:") -> Result.Success(stored.removePrefix("v1:").reversed())
+                else -> Result.Success(stored)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        fun storedKey() = SettingsRepository(app, scope, crypto).settings.value?.aiApiKey
+        val repository = SettingsRepository(app, scope, crypto)
+
+        repository.update { it.copy(aiApiKey = "sk-first") }
+        assertEquals("sk-first", storedKey())
+        encryptions = 0
+        repository.update { it.copy(pillIdleAlpha = 0.4f) }
+        assertEquals(0, encryptions)
+        assertEquals("sk-first", storedKey())
+
+        repository.update { it.copy(aiApiKey = "sk-second") }
+        assertEquals("sk-second", storedKey())
+        repository.update { it.copy(aiApiKey = "") }
+        assertEquals("", storedKey())
+    }
+
+    @Test
+    fun aKeyStoredInTheClearIsEncryptedByTheNextWrite() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val before = object : ApiKeyCrypto(app) {
+            override fun encrypt(plaintext: String) = plaintext
+        }
+        SettingsRepository(app, scope, before).update { it.copy(aiApiKey = "sk-plain") }
+
+        val encrypted = mutableListOf<String>()
+        val now = object : ApiKeyCrypto(app) {
+            override fun encrypt(plaintext: String): String {
+                encrypted += plaintext
+                return plaintext
+            }
+        }
+        SettingsRepository(app, scope, now).update { it.copy(haptics = false) }
+        assertEquals(listOf("sk-plain"), encrypted)
+    }
 }
