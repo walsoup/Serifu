@@ -8,6 +8,8 @@
     <string name="pass_downloading_badge">Downloading</string>
     <string name="pass_needed_badge">Needed</string>
     <string name="pass_unavailable_badge">Unavailable</string>
+    <!-- On-device models while "AI only" is on -->
+    <string name="pass_optional_badge">Optional</string>
     <string name="pass_fallback_active_ready">Active fallback: ML Kit ready</string>
 
     <!-- Live Bergamot progress, one total: "12 / 52 MB · 23%" -->
@@ -35,6 +37,7 @@
     <string name="pass_engine_saved_caption">Saved · %1$s → %2$s ready on %3$s</string>
     <string name="pass_engine_missing_model_caption">Saved · %1$s → %2$s model not downloaded yet</string>
     <string name="pass_engine_missing_key_caption">Saved · API key required for %1$s</string>
+    <string name="pass_engine_open_languages">Open Languages</string>
     <string name="pass_engine_ai_engine">AI</string>
     <string name="pass_engine_hybrid_engine">%1$s + AI</string>
 

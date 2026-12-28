@@ -19,6 +19,7 @@
     <string name="lang_bergamot_pair_ready">Installed · %1$d MB</string>
     <string name="lang_bergamot_installed">Installed models</string>
     <string name="lang_target_sheet_title">Translate to</string>
+    <string name="target_search_empty">No language matches that search.</string>
 
     <!-- Active pair card states (labeled MB: download vs on phone) -->
     <string name="lang_model_download_size">%1$d MB download</string>
@@ -27,6 +28,7 @@
     <string name="lang_model_on_phone">%1$d MB on phone</string>
     <string name="lang_model_ready_mlkit">Ready on phone (~%1$d MB est.)</string>
     <string name="lang_model_resolving">Checking model…</string>
+    <string name="lang_model_list_failed">Couldn\'t load the model list. Check your connection.</string>
     <string name="lang_model_pivot_progress">Downloading %1$d of %2$d (%3$s) · %4$s</string>
 
     <!-- Unsupported Bergamot pair (Languages Active card only) -->
@@ -56,4 +58,6 @@
     <string name="lang_downloaded_bergamot_meta">Bergamot · %1$d MB on phone</string>
     <string name="lang_downloaded_bergamot_unused_meta">Bergamot (unused Lite) · %1$d MB on phone</string>
     <string name="lang_downloaded_mlkit_meta">ML Kit · ~%1$d MB est.</string>
+    <!-- Read aloud on a trash button, e.g. "Delete Japanese → English" -->
+    <string name="cd_delete_model">Delete %1$s</string>
 </resources>

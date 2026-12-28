@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,6 +28,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,12 +71,15 @@ fun MangaPanel(
 
 /**
  * A genuine manga speech bubble with an ink outline and tail, rendering dialogue preview.
+ * It is [minHeight] tall and grows when [fontSize] and the system font scale need more.
  */
 @Composable
 fun SpeechBubblePreview(
     text: String,
     fontFamily: FontFamily,
+    fontSize: TextUnit,
     modifier: Modifier = Modifier,
+    minHeight: Dp = 130.dp,
     fontLabel: String? = null,
 ) {
     // A page bubble is paper and ink whatever the app theme is doing.
@@ -87,7 +92,7 @@ fun SpeechBubblePreview(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(130.dp),
+                .heightIn(min = minHeight),
             contentAlignment = Alignment.Center,
         ) {
             Canvas(Modifier.matchParentSize()) {
@@ -144,12 +149,13 @@ fun SpeechBubblePreview(
             Text(
                 text = text,
                 fontFamily = fontFamily,
-                fontSize = 18.sp,
+                fontSize = fontSize,
                 color = ink,
                 textAlign = TextAlign.Center,
+                // The tail takes the bottom of the box, so the balloon sits a little high.
                 modifier = Modifier
                     .fillMaxWidth(0.72f)
-                    .padding(bottom = 12.dp),
+                    .padding(top = 22.dp, bottom = 34.dp),
             )
         }
 

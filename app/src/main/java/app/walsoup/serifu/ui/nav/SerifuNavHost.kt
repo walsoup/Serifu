@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -140,8 +141,8 @@ fun SerifuNavHost(
             slideOutHorizontally(animationSpec = predictiveNavSpec) { it }
         },
     ) {
-        composable(Routes.Home) {
-            HomeScreen(viewModel) { route -> nav.navigate(route) }
+        composable(Routes.Home) { entry ->
+            HomeScreen(viewModel) { route -> nav.openFrom(entry, route) }
         }
         composable(
             route = Routes.Onboarding,
@@ -150,7 +151,7 @@ fun SerifuNavHost(
             OnboardingScreen(
                 step = entry.arguments?.getInt("step") ?: 1,
                 viewModel = viewModel,
-                onStep = { step -> nav.navigate(Routes.onboarding(step)) },
+                onStep = { step -> nav.openFrom(entry, Routes.onboarding(step)) },
                 onBack = { nav.popSafely() },
                 onHome = {
                     nav.navigate(Routes.Home) {
@@ -159,29 +160,29 @@ fun SerifuNavHost(
                 },
             )
         }
-        composable(Routes.Languages) {
+        composable(Routes.Languages) { entry ->
             LanguagesScreen(
                 viewModel = viewModel,
                 onBack = { nav.popSafely() },
-                onOpenEngine = { nav.navigate(Routes.Engine) },
+                onOpenEngine = { nav.openFrom(entry, Routes.Engine) },
             )
         }
         composable(Routes.Readers) { ReadersScreen(viewModel) { nav.popSafely() } }
         composable(Routes.Lettering) { LetteringScreen(viewModel) { nav.popSafely() } }
         composable(Routes.Behaviour) { BehaviourScreen(viewModel) { nav.popSafely() } }
-        composable(Routes.Engine) {
+        composable(Routes.Engine) { entry ->
             EngineScreen(
                 viewModel = viewModel,
                 onBack = { nav.popSafely() },
-                onOpenLanguages = { nav.navigate(Routes.Languages) },
+                onOpenLanguages = { nav.openFrom(entry, Routes.Languages) },
             )
         }
         composable(Routes.Debug) { DebugScreen(viewModel) { nav.popSafely() } }
         composable(Routes.About) { AboutScreen { nav.popSafely() } }
-        composable(Routes.Book) {
+        composable(Routes.Book) { entry ->
             BookLibraryScreen(
                 onBack = { nav.popSafely() },
-                onOpenBook = { id -> nav.navigate(Routes.bookReader(id)) },
+                onOpenBook = { id -> nav.openFrom(entry, Routes.bookReader(id)) },
             )
         }
         composable(
@@ -195,6 +196,16 @@ fun SerifuNavHost(
             )
         }
     }
+}
+
+/**
+ * Opens [route] for the screen behind [entry], but only while that screen is on top: a second
+ * tap lands while the next one is still sliding in and would open it twice. Engine and
+ * Languages link to each other, so going to the screen just left is a step back.
+ */
+private fun NavController.openFrom(entry: NavBackStackEntry, route: String) {
+    if (currentBackStackEntry?.id != entry.id) return
+    if (previousBackStackEntry?.destination?.route == route) popBackStack() else navigate(route)
 }
 
 private fun NavController.popSafely() {

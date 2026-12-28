@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,6 +65,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import app.walsoup.serifu.R
 import app.walsoup.serifu.SerifuApp
 import app.serifu.core.coordinator.Event
@@ -150,6 +153,44 @@ class TestPageActivity : ComponentActivity() {
 }
 
 private const val TEST_PAGE_SCROLL_SOURCE = "testpage"
+private const val COORDINATOR_POLL_MS = 250L
+
+/** The stick comic is drawn in these. Readers of anything else get the Japanese page. */
+private val SAMPLE_LANGUAGES = listOf(SourceLanguage.JA, SourceLanguage.KO, SourceLanguage.ZH)
+
+private fun coordinatorConnected(): Boolean = SerifuAccessibilityService.instance?.coordinator != null
+
+/**
+ * The overlay takes the language it reads from settings, so trying a sample has to change it
+ * there. This remembers what the user had and puts it back when the page is left.
+ */
+private class BorrowedLanguage(private val app: SerifuApp?) {
+    /** The user's own language while a sample stands in for it, else null. */
+    var own by mutableStateOf<SourceLanguage?>(null)
+        private set
+    private var sample: SourceLanguage? = null
+
+    suspend fun borrow(language: SourceLanguage, alsoChange: (Settings) -> Settings = { it }) {
+        val repository = app?.settingsRepository ?: return
+        if (own == null) own = repository.settings.value?.sourceLanguage
+        sample = language
+        repository.update { alsoChange(it.copy(sourceLanguage = language)) }
+    }
+
+    fun giveBack() {
+        val serifu = app ?: return
+        val back = own ?: return
+        val lent = sample
+        own = null
+        sample = null
+        serifu.appScope.launch {
+            // Another language picked in the meantime is the user's choice and stays.
+            serifu.settingsRepository.update {
+                if (it.sourceLanguage == lent) it.copy(sourceLanguage = back) else it
+            }
+        }
+    }
+}
 
 @Composable
 internal fun ReaderPage(
@@ -182,24 +223,42 @@ internal fun ReaderPage(
             Toast.makeText(context, sampleToolbarTip, Toast.LENGTH_LONG).show()
         }
     }
-    var viewMode by remember {
+    val borrowed = remember { BorrowedLanguage(app) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { borrowed.giveBack() }
+    var viewMode by rememberSaveable {
+        // The manga is Japanese, so whoever reads Korean or Chinese starts on the stick comic.
+        val reading = app?.settingsRepository?.settings?.value?.sourceLanguage
+        val otherScript = reading == SourceLanguage.KO || reading == SourceLanguage.ZH
         mutableStateOf(
-            if (requestedLanguage != null || startBottom) MangaViewMode.STICK_SAMPLE else MangaViewMode.BLACK_JACK
+            if (requestedLanguage != null || startBottom || otherScript) {
+                MangaViewMode.STICK_SAMPLE
+            } else {
+                MangaViewMode.BLACK_JACK
+            },
         )
     }
     val mangaListState = rememberLazyListState()
     // A requested language (the pipeline test) wins. Otherwise follow the user's script,
     // and a pill choice sticks for this page without rewriting settings on open.
-    var chosenLanguage by remember { mutableStateOf(requestedLanguage) }
+    var chosenLanguage by rememberSaveable { mutableStateOf(requestedLanguage) }
     val selectedLanguage = if (viewMode == MangaViewMode.BLACK_JACK) {
         SourceLanguage.JA
     } else {
-        chosenLanguage ?: settings.sourceLanguage
+        (chosenLanguage ?: borrowed.own ?: settings.sourceLanguage)
+            .takeIf { it in SAMPLE_LANGUAGES } ?: SourceLanguage.JA
     }
-    var showToolbar by remember { mutableStateOf(true) }
+    var showToolbar by rememberSaveable { mutableStateOf(true) }
     var showCellularConfirm by remember { mutableStateOf(false) }
     var pendingCellularCodes by remember { mutableStateOf(emptySet<String>()) }
-    val coordinatorReady = SerifuAccessibilityService.instance?.coordinator != null
+    // The service counts as on a moment before it has connected, and nothing else on this
+    // page changes when it does.
+    val coordinatorReady by produceState(coordinatorConnected(), isServiceActive) {
+        value = coordinatorConnected()
+        while (isServiceActive && !value) {
+            kotlinx.coroutines.delay(COORDINATOR_POLL_MS)
+            value = coordinatorConnected()
+        }
+    }
     val neededCodes = listOf(selectedLanguage.tag, settings.targetLanguage).distinct()
     val missingCodes = neededCodes.filter { it !in downloadedCodes }
     val downloading = neededCodes.any { it in inProgressCodes }
@@ -251,13 +310,8 @@ internal fun ReaderPage(
         if (isServiceActive && service?.coordinator != null) {
             showToolbar = false
             scope.launch {
-                app?.settingsRepository?.update { current ->
-                    val withLanguage = current.copy(sourceLanguage = selectedLanguage)
-                    if (withLanguage.mode == TriggerMode.OFF) {
-                        withLanguage.copy(mode = TriggerMode.MANUAL)
-                    } else {
-                        withLanguage
-                    }
+                borrowed.borrow(selectedLanguage) { current ->
+                    if (current.mode == TriggerMode.OFF) current.copy(mode = TriggerMode.MANUAL) else current
                 }
                 kotlinx.coroutines.delay(350)
                 service.coordinator?.onPillTap()
@@ -300,6 +354,7 @@ internal fun ReaderPage(
                 Modifier
                     .fillMaxWidth()
                     .background(c.bg)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
                 Row(
@@ -309,7 +364,7 @@ internal fun ReaderPage(
                     Box(
                         Modifier
                             .size(48.dp)
-                            .clickable(onClick = onBack),
+                            .clickable(role = Role.Button, onClick = onBack),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -371,7 +426,7 @@ internal fun ReaderPage(
                             modifier = Modifier.padding(horizontal = 4.dp),
                         )
                         Spacer(Modifier.height(6.dp))
-                        SerifuProgressBar(progress = null, height = 3.dp)
+                        SerifuProgressBar(progress = null)
                     } else if (usingMlKit && missingCodes.isNotEmpty() && app != null) {
                         Spacer(Modifier.height(8.dp))
                         Row(
@@ -423,10 +478,7 @@ internal fun ReaderPage(
                     Pill(
                         text = stringResource(R.string.sample_mode_manga),
                         selected = viewMode == MangaViewMode.BLACK_JACK,
-                        onClick = {
-                            viewMode = MangaViewMode.BLACK_JACK
-                            chosenLanguage = SourceLanguage.JA
-                        },
+                        onClick = { viewMode = MangaViewMode.BLACK_JACK },
                     )
                     Pill(
                         text = stringResource(R.string.sample_mode_stick),
@@ -436,8 +488,7 @@ internal fun ReaderPage(
                         },
                     )
                     if (viewMode == MangaViewMode.STICK_SAMPLE) {
-                        // Sample artwork only exists for JA/KO/ZH; other languages fall back to sample_ja.png.
-                        listOf(SourceLanguage.JA, SourceLanguage.KO, SourceLanguage.ZH).forEach { lang ->
+                        SAMPLE_LANGUAGES.forEach { lang ->
                             Pill(
                                 text = lang.tag.uppercase(),
                                 selected = selectedLanguage == lang,
@@ -448,7 +499,7 @@ internal fun ReaderPage(
                                         scope.launch {
                                             showToolbar = false
                                             scroll.scrollTo(0)
-                                            app?.settingsRepository?.update { it.copy(sourceLanguage = lang) }
+                                            borrowed.borrow(lang)
                                             kotlinx.coroutines.delay(400)
                                             service.coordinator?.onPillTap()
                                         }
@@ -515,6 +566,7 @@ internal fun ReaderPage(
                 Modifier
                     .fillMaxWidth()
                     .background(c.bg)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

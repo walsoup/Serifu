@@ -16,12 +16,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 data class LaunchableApp(
     val packageName: String,
     val label: String,
     val icon: ImageBitmap,
 )
+
+/** The largest size any reader list draws an icon at. */
+private const val ICON_DP = 36
 
 /** Every launchable app, or only [packageName]'s entry when given. */
 fun loadLaunchableApps(context: Context, packageName: String? = null): List<LaunchableApp> {
@@ -32,10 +36,12 @@ fun loadLaunchableApps(context: Context, packageName: String? = null): List<Laun
         @Suppress("DEPRECATION")
         context.packageManager.queryIntentActivities(intent, 0)
     }
+    // In pixels of this screen: a fixed 48 px was stretched to more than twice its size.
+    val iconPx = (ICON_DP * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
     return resolved.mapNotNull { info ->
         val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
         val label = info.loadLabel(context.packageManager).toString()
-        val bitmap = info.loadIcon(context.packageManager).toBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        val bitmap = info.loadIcon(context.packageManager).toBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
         LaunchableApp(pkg, label.ifBlank { pkg }, bitmap.asImageBitmap())
     }.distinctBy { it.packageName }
 }

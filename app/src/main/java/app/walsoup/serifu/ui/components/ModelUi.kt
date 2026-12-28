@@ -21,8 +21,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -63,12 +63,14 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -77,6 +79,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -108,11 +114,15 @@ import app.walsoup.serifu.settings.Settings
 import app.walsoup.serifu.ui.theme.DelaGothicOne
 import app.walsoup.serifu.ui.theme.ExpressiveSerifuTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 data class ResolvedBergamotRoute(
+    /** Null once loaded means Bergamot has no model for the pair, unless [listFailed]. */
     val route: ModelRoute? = null,
     val loading: Boolean = false,
-    val error: String? = null,
+    /** The model list could not be loaded, so nothing is known about the pair. */
+    val listFailed: Boolean = false,
+    val retry: () -> Unit = {},
 )
 
 @Composable
@@ -125,16 +135,17 @@ fun rememberBergamotRoute(
     var state by remember(sourceTag, targetTag, variant) {
         mutableStateOf(ResolvedBergamotRoute(loading = true))
     }
-    LaunchedEffect(sourceTag, targetTag, variant) {
-        state = ResolvedBergamotRoute(loading = true)
+    var attempt by remember(sourceTag, targetTag, variant) { mutableIntStateOf(0) }
+    LaunchedEffect(sourceTag, targetTag, variant, attempt) {
+        // A retry keeps listFailed on, so the message stays put while it checks again.
+        state = state.copy(loading = true)
         state = try {
-            val resolved = bergamotModels.resolveRoute(sourceTag, targetTag, variant)
-            ResolvedBergamotRoute(route = resolved, loading = false, error = null)
+            ResolvedBergamotRoute(route = bergamotModels.resolveRoute(sourceTag, targetTag, variant))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
             android.util.Log.w("BergamotRoute", "Failed to resolve Bergamot route", t)
-            ResolvedBergamotRoute(route = null, loading = false, error = "")
+            ResolvedBergamotRoute(listFailed = true, retry = { attempt++ })
         }
     }
     return state
@@ -207,6 +218,8 @@ fun ActiveModelStatusCard(
         listOf(settings.sourceLanguage.tag, settings.targetLanguage).distinct()
     }
     val missingMlKitCodes = neededCodes.filter { it !in downloadedCodes }
+    // Without its packs ML Kit cannot stand in for Bergamot, so the card must not say it does.
+    val mlKitStandsIn = !packsChecked || missingMlKitCodes.isEmpty()
     val mlKitDownloading = neededCodes.any { it in inProgressCodes }
     val mlKitError = neededCodes.firstNotNullOfOrNull { mlKitErrors[it] }
     val mlKitOnDisk = remember(downloadedCodes) { LanguageModelManager.installedBytes(context) }
@@ -231,8 +244,9 @@ fun ActiveModelStatusCard(
         )
     }
 
+    // Turning "Download on Wi-Fi only" off already said yes to mobile data.
     fun startOrConfirm(onWifi: Boolean, sizeMb: Int, start: (wifiOnly: Boolean) -> Unit) {
-        if (onWifi) {
+        if (onWifi || !settings.wifiOnlyDownloads) {
             start(settings.wifiOnlyDownloads)
         } else {
             pendingCellular = PendingCellularDownload(sizeMb) { start(false) }
@@ -249,13 +263,14 @@ fun ActiveModelStatusCard(
             StatusCardContainer(attention = true, modifier = modifier) {
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = stringResource(R.string.model_api_unconfigured),
                         style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
                         color = Serifu.colors.primaryText,
+                        modifier = Modifier.weight(1f),
                     )
                     StatusBadge(text = stringResource(R.string.engine_api), warning = true)
                 }
@@ -335,7 +350,7 @@ fun ActiveModelStatusCard(
                         color = Serifu.colors.textSecondary,
                     )
                 }
-                MlKitFallbackCaption()
+                if (mlKitStandsIn) MlKitFallbackCaption()
                 StorageSummaryCaption(storageBergamotCount, storageBergamotBytes, storageMlKitCount, storageMlKitBytes)
             }
             return
@@ -361,13 +376,45 @@ fun ActiveModelStatusCard(
             return
         }
 
+        if (BergamotNative.available && routeState.listFailed) {
+            StatusCardContainer(attention = true, modifier = modifier) {
+                Text(
+                    text = stringResource(R.string.home_model_list_failed),
+                    style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
+                    color = Serifu.colors.text,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(
+                        if (routeState.loading) R.string.lang_model_resolving else R.string.home_model_list_failed_body,
+                    ),
+                    style = Serifu.type.caption,
+                    color = Serifu.colors.textSecondary,
+                )
+                if (mlKitStandsIn) MlKitFallbackCaption()
+                if (showAction) {
+                    Spacer(Modifier.height(12.dp))
+                    ActionButton(
+                        text = stringResource(R.string.download_retry),
+                        onClick = routeState.retry,
+                        enabled = !routeState.loading,
+                        style = ActionStyle.Ghost,
+                    )
+                }
+            }
+            return
+        }
+
         // Stay quiet while the route resolves too, or a card would flash on every launch.
         if (routeState.loading || (routeReady && route != null)) return
 
+        val missingTitle = stringResource(
+            if (mlKitStandsIn) R.string.home_bergamot_missing_fallback else R.string.model_status_needed,
+        )
         if (!BergamotNative.available || route == null) {
             StatusCardContainer(attention = true, modifier = modifier) {
                 Text(
-                    text = stringResource(R.string.home_bergamot_missing_fallback),
+                    text = missingTitle,
                     style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
                     color = Serifu.colors.primaryText,
                 )
@@ -380,7 +427,7 @@ fun ActiveModelStatusCard(
                     style = Serifu.type.caption,
                     color = Serifu.colors.textSecondary,
                 )
-                MlKitFallbackCaption()
+                if (mlKitStandsIn) MlKitFallbackCaption()
                 if (showAction) {
                     Spacer(Modifier.height(10.dp))
                     ActionButton(
@@ -394,10 +441,9 @@ fun ActiveModelStatusCard(
         }
 
         val fetchMb = bytesToMb(app.bergamotModels.fetchBytes(route))
-        val onWifi = app.bergamotModels.isOnWifi()
         StatusCardContainer(attention = true, modifier = modifier) {
             Text(
-                text = stringResource(R.string.home_bergamot_missing_fallback),
+                text = missingTitle,
                 style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
                 color = Serifu.colors.text,
             )
@@ -407,13 +453,13 @@ fun ActiveModelStatusCard(
                 style = Serifu.type.monoSmall,
                 color = Serifu.colors.textSecondary,
             )
-            MlKitFallbackCaption()
+            if (mlKitStandsIn) MlKitFallbackCaption()
             if (showAction) {
                 Spacer(Modifier.height(12.dp))
                 ActionButton(
                     text = stringResource(R.string.home_download_model_cta, fetchMb),
                     onClick = {
-                        startOrConfirm(onWifi, fetchMb) { wifiOnly ->
+                        startOrConfirm(app.bergamotModels.isOnWifi(), fetchMb) { wifiOnly ->
                             app.bergamotModels.startDownloadRoute(app.appScope, route, wifiOnly)
                         }
                     },
@@ -479,7 +525,6 @@ fun ActiveModelStatusCard(
         val totalMb = missingMlKitCodes.sumOf { code ->
             LanguageModelManager.ALL_PACKS.firstOrNull { it.code == code }?.sizeMb ?: 30
         }
-        val onWifi = LanguageModelManager.isOnWifi(context)
         StatusCardContainer(attention = true, modifier = modifier) {
             Text(
                 text = stringResource(R.string.model_status_needed),
@@ -488,7 +533,7 @@ fun ActiveModelStatusCard(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = stringResource(R.string.home_download_model_cta_approx, totalMb),
+                text = stringResource(R.string.lang_model_download_size_approx, totalMb),
                 style = Serifu.type.monoSmall,
                 color = Serifu.colors.textSecondary,
             )
@@ -497,7 +542,7 @@ fun ActiveModelStatusCard(
                 ActionButton(
                     text = stringResource(R.string.home_download_model_cta_approx, totalMb),
                     onClick = {
-                        startOrConfirm(onWifi, totalMb) { wifiOnly ->
+                        startOrConfirm(LanguageModelManager.isOnWifi(context), totalMb) { wifiOnly ->
                             LanguageModelManager.startDownload(
                                 app.appScope,
                                 missingMlKitCodes.toSet(),
@@ -560,13 +605,14 @@ private fun ErrorDownloadCard(
     StatusCardContainer(attention = true, modifier = modifier) {
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = stringResource(R.string.model_error_title),
                 style = Serifu.type.body.copy(fontWeight = FontWeight.SemiBold),
                 color = c.primaryText,
+                modifier = Modifier.weight(1f),
             )
             StatusBadge(text = engineLabel, warning = true)
         }
@@ -872,7 +918,7 @@ fun ExpressiveScreenColumn(content: @Composable ColumnScope.() -> Unit) {
         Modifier
             .fillMaxSize()
             .background(c.bg)
-            .systemBarsPadding()
+            .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = Serifu.margin),
         content = content,
@@ -891,7 +937,7 @@ fun TopBar(title: String, onBack: () -> Unit) {
             Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onBack),
+                .clickable(role = Role.Button, onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -902,7 +948,15 @@ fun TopBar(title: String, onBack: () -> Unit) {
             )
         }
         Spacer(Modifier.width(4.dp))
-        Text(title, style = Serifu.type.headline, color = c.text)
+        // Book titles are file names, so they can be long.
+        Text(
+            title,
+            style = Serifu.type.headline,
+            color = c.text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
+        )
     }
 }
 
@@ -910,7 +964,12 @@ fun TopBar(title: String, onBack: () -> Unit) {
 fun SectionTitle(text: String) {
     val c = Serifu.colors
     Spacer(Modifier.height(28.dp))
-    Text(text.uppercase(), style = Serifu.type.overline, color = c.textSecondary)
+    Text(
+        text.uppercase(),
+        style = Serifu.type.overline,
+        color = c.textSecondary,
+        modifier = Modifier.semantics { heading() },
+    )
     Spacer(Modifier.height(10.dp))
 }
 
@@ -1054,6 +1113,7 @@ fun SwitchLine(
     onCheckedChange: (Boolean) -> Unit,
     subtitle: String? = null,
     showHairline: Boolean = true,
+    enabled: Boolean = true,
 ) {
     val tick = rememberTick()
     val c = Serifu.colors
@@ -1064,6 +1124,7 @@ fun SwitchLine(
                 .heightIn(min = 56.dp)
                 .toggleable(
                     value = checked,
+                    enabled = enabled,
                     role = Role.Switch,
                     onValueChange = { next ->
                         tick()
@@ -1073,14 +1134,14 @@ fun SwitchLine(
                 .padding(horizontal = LocalExpressiveRowInset.current, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).alpha(if (enabled) 1f else 0.38f)) {
                 Text(label, style = Serifu.type.body, color = c.text)
                 if (subtitle != null) {
                     Text(subtitle, style = Serifu.type.caption, color = c.textSecondary)
                 }
             }
             Spacer(Modifier.width(12.dp))
-            SerifuSwitch(checked)
+            SerifuSwitch(checked, enabled)
         }
         if (showHairline) Hairline()
     }
@@ -1088,8 +1149,8 @@ fun SwitchLine(
 
 /** Bare Material 3 switch. Display only: the enclosing row owns the tap. */
 @Composable
-fun SerifuSwitch(checked: Boolean) {
-    Switch(checked = checked, onCheckedChange = null)
+fun SerifuSwitch(checked: Boolean, enabled: Boolean = true) {
+    Switch(checked = checked, onCheckedChange = null, enabled = enabled)
 }
 
 /** Primary text field on Material 3 outlined-field roles. */
@@ -1113,7 +1174,7 @@ fun SerifuTextField(
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
         label = if (label != null) { { Text(label, style = Serifu.type.caption) } } else null,
-        placeholder = { Text(placeholder, style = Serifu.type.body, color = c.muted) },
+        placeholder = { Text(placeholder, style = Serifu.type.body, color = c.textSecondary) },
         singleLine = singleLine,
         textStyle = Serifu.type.body.copy(color = c.text),
         visualTransformation = visualTransformation,
@@ -1128,7 +1189,7 @@ fun SerifuTextField(
             focusedContainerColor = c.surface,
             unfocusedContainerColor = c.surface,
             focusedBorderColor = c.primary,
-            unfocusedBorderColor = c.hairline,
+            unfocusedBorderColor = c.muted,
             focusedLabelColor = c.primary,
             unfocusedLabelColor = c.textSecondary,
             cursorColor = c.primary,
@@ -1138,7 +1199,7 @@ fun SerifuTextField(
 
 enum class ActionStyle { Primary, Tonal, Ghost }
 
-/** Full-width Material 3 button: filled, tonal, or outlined. One line, always. */
+/** Full-width Material 3 button: filled, tonal, or outlined. Long labels take a second line. */
 @Composable
 fun ActionButton(
     text: String,
@@ -1201,6 +1262,16 @@ fun SerifuSlider(
     subtitle: String? = null,
 ) {
     val c = Serifu.colors
+    // [value] is what was last written to disk, which trails a moving finger. The thumb
+    // follows the finger, and stays where it was let go until the writes have caught up.
+    var dragged by remember { mutableStateOf<Float?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(value, dragging) {
+        if (!dragging && dragged != null) {
+            delay(300)
+            dragged = null
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1222,13 +1293,22 @@ fun SerifuSlider(
             Text(subtitle, style = Serifu.type.caption, color = c.textSecondary, modifier = Modifier.padding(top = 2.dp))
         }
         Slider(
-            value = value,
-            onValueChange = onChange,
+            value = dragged ?: value,
+            onValueChange = {
+                dragging = true
+                dragged = it
+                onChange(it)
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp),
+                .heightIn(min = 48.dp)
+                .semantics {
+                    contentDescription = label
+                    stateDescription = valueText
+                },
             valueRange = range,
             steps = steps,
+            onValueChangeFinished = { dragging = false },
         )
         Hairline()
     }
@@ -1263,15 +1343,17 @@ fun SerifuConfirmDialog(
     )
 }
 
-/** M3 expressive progress: wavy in both indeterminate and determinate modes. */
+/**
+ * M3 expressive progress: wavy in both indeterminate and determinate modes. The
+ * wave gets whatever height the 4 dp stroke leaves, so do not make the bar shorter.
+ */
 @Composable
 fun SerifuProgressBar(
     progress: Float?,
     modifier: Modifier = Modifier,
-    height: Dp = 4.dp,
 ) {
     val c = Serifu.colors
-    val barModifier = modifier.fillMaxWidth().height(height)
+    val barModifier = modifier.fillMaxWidth()
     if (progress == null) {
         LinearWavyProgressIndicator(
             modifier = barModifier,

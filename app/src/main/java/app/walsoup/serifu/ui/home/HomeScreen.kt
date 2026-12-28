@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,10 +100,15 @@ import app.walsoup.serifu.ui.testpage.TestPageActivity
 import app.walsoup.serifu.ui.theme.ExpressiveSerifuTheme
 import app.walsoup.serifu.ui.versionName
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /** Horizontal screen margin, as on the classic Hanko Home. */
 private val HomeMargin = 24.dp
+
+private val ScriptCellWidth = 96.dp
+private val ScriptCellGap = 8.dp
 
 /**
  * Home answers three questions in order: is it working, what is it translating,
@@ -230,7 +236,7 @@ private fun HomeContent(
         Modifier
             .fillMaxSize()
             .background(scheme.background)
-            .systemBarsPadding(),
+            .safeDrawingPadding(),
     ) {
         Column(
             Modifier
@@ -287,6 +293,7 @@ private fun HomeContent(
                     text = settings.sourceLanguage.nativeName,
                     style = type.displayLarge,
                     color = scheme.onBackground,
+                    textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -303,6 +310,7 @@ private fun HomeContent(
                         fontWeight = FontWeight.Medium,
                     ),
                     color = scheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
             }
             Hairline()
@@ -322,16 +330,28 @@ private fun HomeContent(
 
             SectionLabel(stringResource(R.string.script_label))
             val langScroll = rememberScrollState()
+            LaunchedEffect(settings.sourceLanguage) {
+                // The strip is wider than the screen; bring the chosen script into it.
+                val viewport = snapshotFlow { langScroll.viewportSize }.first { it > 0 }
+                val cell = with(density) { ScriptCellWidth.toPx() }
+                val left = settings.sourceLanguage.ordinal * (cell + with(density) { ScriptCellGap.toPx() })
+                val target = when {
+                    left < langScroll.value -> left
+                    left + cell > langScroll.value + viewport -> left + cell - viewport
+                    else -> return@LaunchedEffect
+                }
+                langScroll.animateScrollTo(target.roundToInt())
+            }
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .rightEdgeFade(langScroll),
+                    .edgeFade(langScroll),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(langScroll),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(ScriptCellGap),
                 ) {
                     SourceLanguage.entries.forEach { lang ->
                         ScriptCell(
@@ -344,7 +364,7 @@ private fun HomeContent(
                             name = lang.englishName,
                             selected = settings.sourceLanguage == lang,
                             onClick = { viewModel.update { it.copy(sourceLanguage = lang) } },
-                            modifier = Modifier.width(96.dp),
+                            modifier = Modifier.width(ScriptCellWidth),
                         )
                     }
                 }
@@ -378,10 +398,11 @@ private fun HomeContent(
             Spacer(Modifier.height(28.dp))
 
             SectionLabel(stringResource(R.string.config_label))
+            val bergamotListFailed = resolvedBergamot?.listFailed == true
+            val bergamotResolving = resolvedBergamot?.loading == true && !bergamotListFailed
             val bergamotUnsupported = usingBergamot && resolvedBergamot != null &&
-                !resolvedBergamot.loading && resolvedBergamot.route == null
-            val bergamotMissing = usingBergamot && resolvedBergamot?.loading != true &&
-                !bergamotReady && !bergamotUnsupported
+                !bergamotResolving && !bergamotListFailed && resolvedBergamot.route == null
+            val bergamotMissing = usingBergamot && !bergamotResolving && !bergamotReady && !bergamotUnsupported
             val mlKitMissing = active.usingMlKit && missingMlKitCodes.isNotEmpty()
             val showModelWarning = mlKitMissing || bergamotMissing || bergamotUnsupported
             HomeSettingLine(
@@ -391,7 +412,7 @@ private fun HomeContent(
                     stringResource(
                         when {
                             bergamotUnsupported -> R.string.home_model_unsupported_short
-                            bergamotMissing -> R.string.home_model_missing_fallback_short
+                            bergamotMissing && mlKitReady -> R.string.home_model_missing_fallback_short
                             else -> R.string.home_model_missing_short
                         },
                     )
@@ -681,13 +702,13 @@ private fun ReaderPickerDialog(
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 52.dp)
-                                .clickable { onPick(app) }
+                                .clickable(role = Role.Button) { onPick(app) }
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Image(
                                 bitmap = app.icon,
-                                contentDescription = app.label,
+                                contentDescription = null,
                                 modifier = Modifier.size(32.dp).clip(MaterialTheme.shapes.small),
                             )
                             Spacer(Modifier.width(12.dp))
@@ -831,6 +852,7 @@ private fun ScriptCell(
             style = type.labelSmall.copy(letterSpacing = 1.sp),
             color = labelColor,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -937,21 +959,23 @@ private fun HomeActionButton(
     }
 }
 
+/** Fades out each side that has more to scroll to. */
 @Composable
-private fun Modifier.rightEdgeFade(scroll: ScrollState, edge: Dp = 24.dp): Modifier {
-    val density = LocalDensity.current
-    if (!scroll.canScrollForward) return this
+private fun Modifier.edgeFade(scroll: ScrollState, edge: Dp = 24.dp): Modifier {
+    val moreBefore = scroll.canScrollBackward
+    val moreAfter = scroll.canScrollForward
+    if (!moreBefore && !moreAfter) return this
     return this
         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
-            val edgePx = with(density) { edge.toPx() }
-            val start = ((size.width - edgePx) / size.width).coerceIn(0f, 1f)
+            val share = (edge.toPx() / size.width).coerceIn(0f, 0.5f)
             drawRect(
                 brush = Brush.horizontalGradient(
-                    0f to Color.Black,
-                    start to Color.Black,
-                    1f to Color.Transparent,
+                    0f to if (moreBefore) Color.Transparent else Color.Black,
+                    share to Color.Black,
+                    1f - share to Color.Black,
+                    1f to if (moreAfter) Color.Transparent else Color.Black,
                 ),
                 blendMode = BlendMode.DstIn,
             )

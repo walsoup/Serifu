@@ -22,16 +22,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -88,7 +91,6 @@ import app.walsoup.serifu.ui.components.ChipGrid
 import app.walsoup.serifu.ui.components.GroupLabel
 import app.walsoup.serifu.ui.components.Hairline
 import app.walsoup.serifu.ui.components.SectionTitle
-import app.walsoup.serifu.ui.components.SegmentedControl
 import app.walsoup.serifu.ui.components.Serifu
 import app.walsoup.serifu.ui.components.SerifuConfirmDialog
 import app.walsoup.serifu.ui.components.SerifuProgressBar
@@ -145,7 +147,7 @@ private fun OnboardingContent(
         Modifier
             .fillMaxSize()
             .background(c.bg)
-            .systemBarsPadding(),
+            .safeDrawingPadding(),
     ) {
         when (clamped) {
             1 -> WelcomeStep(onNext = { onStep(2) })
@@ -195,6 +197,7 @@ private fun OnboardingContent(
 }
 
 /** Pinned step bar, scrolling body, actions in the thumb zone. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColumnScope.StepScaffold(
     numbered: Int,
@@ -239,13 +242,16 @@ private fun ColumnScope.StepScaffold(
         content()
         Spacer(Modifier.height(16.dp))
     }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(c.bg)
-            .padding(horizontal = Serifu.margin, vertical = 12.dp),
-        content = footer,
-    )
+    // Search results need the little room the keyboard leaves.
+    if (!WindowInsets.isImeVisible) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(c.bg)
+                .padding(horizontal = Serifu.margin, vertical = 12.dp),
+            content = footer,
+        )
+    }
 }
 
 @Composable
@@ -272,7 +278,7 @@ private fun OnboardingBar(
                 Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onBack),
+                    .clickable(role = Role.Button, onClick = onBack),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -303,7 +309,7 @@ private fun OnboardingBar(
                 Box(
                     Modifier
                         .heightIn(min = 48.dp)
-                        .clickable(onClick = onSkip)
+                        .clickable(role = Role.Button, onClick = onSkip)
                         .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -413,22 +419,6 @@ private fun FeatureRow(title: Int, body: Int, note: String? = null) {
 }
 
 @Composable
-private fun Choice(
-    options: List<String>,
-    selected: String,
-    onSelect: (String) -> Unit,
-) {
-    if (options.isEmpty()) return
-    val index = options.indexOf(selected)
-    val select: (Int) -> Unit = { onSelect(options[it]) }
-    if (options.size in 2..3) {
-        SegmentedControl(options = options, selectedIndex = index, onSelect = select)
-    } else {
-        ChipGrid(options = options, selectedIndex = index, onSelect = select)
-    }
-}
-
-@Composable
 private fun LanguagesStep(
     source: SourceLanguage,
     targetTag: String,
@@ -455,7 +445,8 @@ private fun LanguagesStep(
 
     fun requestDownload(codes: Set<String>) {
         if (codes.isEmpty()) return
-        if (!LanguageModelManager.isOnWifi(context)) {
+        // Turning "Download on Wi-Fi only" off already said yes to mobile data.
+        if (wifiOnly && !LanguageModelManager.isOnWifi(context)) {
             pendingCodes = codes
         } else {
             LanguageModelManager.startDownload(app.appScope, codes, wifiOnly, context)
@@ -464,25 +455,24 @@ private fun LanguagesStep(
 
     GroupLabel(stringResource(R.string.onboarding_source_scripts).uppercase())
     Spacer(Modifier.height(8.dp))
-    val sourceNames = SourceLanguage.entries.map { it.englishName }
-    Choice(
-        options = sourceNames,
-        selected = source.englishName,
-        onSelect = { name ->
-            SourceLanguage.entries.firstOrNull { it.englishName == name }?.let(onSource)
-        },
+    ChipGrid(
+        options = SourceLanguage.entries.map { it.englishName },
+        selectedIndex = source.ordinal,
+        onSelect = { onSource(SourceLanguage.entries[it]) },
     )
 
     Spacer(Modifier.height(18.dp))
     GroupLabel(stringResource(R.string.onboarding_target_label).uppercase())
     Spacer(Modifier.height(8.dp))
-    val packs = LanguageModelManager.POPULAR_TARGET_PACKS
-    Choice(
-        options = packs.map { it.name },
-        selected = packs.firstOrNull { it.code == targetTag }?.name.orEmpty(),
-        onSelect = { name ->
-            packs.firstOrNull { it.name == name }?.let { onTarget(it.code) }
-        },
+    // Languages offers more targets than this, so setup may be resumed with one of those.
+    val savedTarget = rememberSaveable { targetTag }
+    val targetTags = remember(savedTarget) {
+        (LanguageModelManager.POPULAR_TARGET_PACKS.map { it.code } + savedTarget).distinct()
+    }
+    ChipGrid(
+        options = targetTags.map { targetName(it) },
+        selectedIndex = targetTags.indexOf(targetTag),
+        onSelect = { onTarget(targetTags[it]) },
     )
 
     val needed = remember(source, targetTag) { listOf(source.tag, targetTag).distinct() }
@@ -895,13 +885,13 @@ private fun ColumnScope.TryItStep(
         }
     }
 
-    val listed = remember(apps, query) {
+    val listed = remember(apps, query, settings.readerPackages) {
         apps.filter { app ->
             val matches = query.isBlank() ||
                 app.label.contains(query, ignoreCase = true) ||
                 app.packageName.contains(query, ignoreCase = true)
             if (!matches) return@filter false
-            query.isNotBlank() || !KnownReaders.isDenied(app.packageName)
+            query.isNotBlank() || !KnownReaders.isDenied(app.packageName) || app.packageName in settings.readerPackages
         }
     }
     val ambiguous = remember(apps) { KnownReaders.labelsThatNeedPackageId(apps.map { it.label }) }
@@ -941,11 +931,11 @@ private fun ColumnScope.TryItStep(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clickable(onClick = onFinish)
+                        .clickable(role = Role.Button, onClick = onFinish)
                         .padding(vertical = 12.dp),
                     textAlign = TextAlign.Center,
                     style = Serifu.type.body,
-                    color = c.muted,
+                    color = c.textSecondary,
                 )
             }
         },
